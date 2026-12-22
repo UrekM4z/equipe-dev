@@ -19,7 +19,7 @@ type Place = { x: number; y: number; px: number; py: number }
  * L'étiquette laisse voir les rails : celle du Forgeron est à gauche de la forge, celle de l'Aventurier au-dessus de l'arène.
  */
 export const PLACES: Record<Role, Place & ({ ex: number; ey: number } | { ex: number; bas: number } | { droite: number; bas: number })> = {
-  lead: { x: 139, y: 457, px: 79, py: 490, ex: 100, ey: 518 },
+  lead: { x: 139, y: 457, px: 153, py: 509, ex: 124, ey: 521 },
   frontend: { x: 455, y: 370, px: 455, py: 428, droite: 392, bas: 358 },
   backend: { x: 494, y: 556, px: 494, py: 586, ex: 494, ey: 598 },
   testeur: { x: 664, y: 405, px: 692, py: 456, ex: 690, bas: 308 },
