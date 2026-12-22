@@ -16,6 +16,7 @@ SECRETS="$ARENE/secrets.json"             # {"jira_email": "...", "jira_token": 
 SOURCE=$(source_tickets); SITE=""; JQL=""
 [ "$SOURCE" = "jira" ] && { SITE=$(cfg '.jira.site'); JQL=$(cfg '.ronde.jql'); }
 LABEL=$(cfg '.tickets.label'); LABEL=${LABEL:-equipe-dev}
+PR_AUTRES=$(cfg '.github.relire_autres')   # "false" : seules les PR de l'équipe et de l'utilisateur comptent
 INTERVALLE=$(cfg '.ronde.veille_secondes'); INTERVALLE=${INTERVALLE:-120}
 VU="$ETAT/veille-vu.json"; STATUT="$ETAT/veille.json"; FILE_VUE=""
 EMAIL=${JIRA_EMAIL:-$( [ -f "$SECRETS" ] && jq -r '.jira_email // empty' "$SECRETS")}
@@ -78,7 +79,7 @@ while true; do
           equipe=0
           if [ "$auteur" = "$MOI" ] || { [ -f "$ETAT/tickets.json" ] && jq -e --arg b "$branche" 'any(.tickets[]; .branche == $b)' "$ETAT/tickets.json" >/dev/null; }; then equipe=1; fi
           if [ -z "$avant" ]; then
-            [ "$equipe" = 0 ] && [ "$brouillon" = false ] && NOUV+=("PR #$num «$titre» de $auteur à relire")
+            [ "$equipe" = 0 ] && [ "$brouillon" = false ] && [ "$PR_AUTRES" != false ] && NOUV+=("PR #$num «$titre» de $auteur à relire")
           elif [ "$avant" != "$maj" ] && [ "$equipe" = 1 ]; then
             NOUV+=("PR #$num de l'équipe a bougé (relecture, commentaire ou CI)")
           fi

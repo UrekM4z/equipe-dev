@@ -55,6 +55,7 @@ ou donne une base à chaque ticket dans `worktrees.preparer`.
 | Clé de `arene.json` | Rôle |
 |---|---|
 | `tickets.source` | `jira`, `github` (issues avec le label `tickets.label`) ou `aucune` |
+| `github.relire_autres` | `false` : le Chef ignore les PR ouvertes par les autres (`true` par défaut) |
 | `git.branche` | nom des branches, avec `{cle}` et `{titre}` |
 | `worktrees.preparer` | commande lancée dans chaque nouvelle copie (`npm ci`, `uv sync`…) |
 | `ronde.parallele`, `ronde.plafond_jour` | tickets en même temps, nouveaux tickets par jour |

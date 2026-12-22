@@ -16,13 +16,14 @@ Ronde de traitement. Si elle est lancée par une ligne `VEILLE`, ne regarde que 
    - Garde ceux qui ne sont ni dans `ronde.json`, ni dans `equipe-ticket liste --json`.
    - Si une branche distante ou une PR porte déjà la clé, quelqu'un ou une autre machine s'en occupe : ne le démarre pas sans demander.
 3. **GitHub** (`gh`) :
-   - PR ouvertes, pas en brouillon, pas créées par l'équipe et sans relecture de l'équipe → pour le `reviewer` ;
+   - PR ouvertes, pas en brouillon, pas créées par l'équipe et sans relecture de l'équipe → pour le `reviewer`.
+     **Si `github.relire_autres` vaut `false`, ignore-les** : ni relecture, ni ligne dans le compte rendu ;
    - PR de l'équipe avec un nouveau commentaire de relecture ou une CI rouge → retour à l'agent qui l'a réalisée.
 4. **Décider** :
    - **tous** les nouveaux tickets : fais le plan et mets-les dans la file (`/equipe-dev:feature`, étapes 1 et 2), même si aucune place n'est libre.
      La file applique la limite en parallèle, le plafond du jour, les dépendances et les fichiers en commun ;
    - démarre ce que `equipe-ticket suivant` propose (étapes 3 à 6), aussi quand la veille écrit `file : <clé> peut démarrer` ;
-   - nouvelle PR externe : lance `/equipe-dev:review #n` ;
+   - nouvelle PR externe (sauf si `github.relire_autres` vaut `false`) : lance `/equipe-dev:review #n` ;
    - retour de relecture ou CI rouge sur une PR de l'équipe : `equipe-ticket reprendre <clé>`, puis `ouvrir` quand c'est son tour (même worktree, même branche),
      et envoie le détail à l'agent concerné (`SendMessage` ou nouvel agent avec `DOSSIER`) ;
    - `equipe-ticket nettoyer` supprime les worktrees des PR mergées.

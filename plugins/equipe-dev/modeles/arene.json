@@ -7,7 +7,7 @@
     "jql": "project = <CLE> AND statusCategory != Done AND sprint in openSprints() ORDER BY rank",
     "ecrire": false
   },
-  "github": { "depot": "<owner>/<repo>", "pr_brouillon": true },
+  "github": { "depot": "<owner>/<repo>", "pr_brouillon": true, "relire_autres": true },
   "git": { "base": "", "branche": "equipe/{cle}-{titre}" },
   "regles": { "validation": "toujours", "push": "demande" },
   "worktrees": { "actif": true, "preparer": "", "port_base": 4100 },

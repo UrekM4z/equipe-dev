@@ -114,6 +114,12 @@ echo '[{"number":9,"title":"la notre","user":{"login":"x"},"updated_at":"1","dra
 sed 's/"updated_at":"1"/"updated_at":"2"/' "$T/prs" > "$T/p2" && mv "$T/p2" "$T/prs"
 contient "PR de l'équipe reconnue par sa branche" "PR #9 de l'équipe" "$(v 1)"
 
+echo '[{"number":20,"title":"externe","user":{"login":"x"},"updated_at":"1","draft":false,"head":{"ref":"autre"}}]' > "$T/prs"
+contient "PR d'un autre signalée par défaut" "PR #20 «externe» de x à relire" "$(v 1)"
+jq '.github.relire_autres = false' .claude/arene.json > "$T/conf" && cp "$T/conf" .claude/arene.json
+echo '[{"number":21,"title":"externe","user":{"login":"x"},"updated_at":"1","draft":false,"head":{"ref":"autre"}},{"number":9,"title":"la notre","user":{"login":"x"},"updated_at":"3","draft":true,"head":{"ref":"equipe/ABC-6-suite"}}]' > "$T/prs"
+S=$(v 1); contient "relire_autres=false : PR de l'équipe toujours suivie" "PR #9 de l'équipe" "$S"; contient "relire_autres=false : PR d'un autre ignorée" "VEILLE 1 " "$S"
+
 echo "— Diagnostic et modèle"
 contient "diagnostic du projet" "issues GitHub (label equipe-dev)" "$("$P/bin/equipe-diagnostic" 2>&1)"
 cp "$P/modeles/arene.json" .claude/arene.json

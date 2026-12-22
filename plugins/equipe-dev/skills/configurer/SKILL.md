@@ -18,6 +18,7 @@ Modèles : `${CLAUDE_PLUGIN_ROOT}/modeles/`. Si `.claude/arene.json` existe déj
    - autonomie, à choisir en connaissance de cause : `regles.validation` = `toujours` (conseillé : tu valides chaque plan) ou `risque` (seulement les plans sensibles),
      et `regles.push` = `demande` (conseillé : rien n'est poussé sans toi) ou `brouillon` (pousse la branche et ouvre une PR en brouillon) ;
    - jours et heures où l'équipe peut travailler sur cette machine, si `~/.claude/arene/machine.json` n'existe pas ;
+   - `github.relire_autres` : `true` (le Chef fait relire les PR ouvertes par les autres, sans rien publier) ou `false` (conseillé sur un dépôt très actif : il les ignore) ;
    - nombre de tickets en parallèle : 2 conseillé, **1 si les tickets partagent une base locale** que les tests modifient.
 4. **Écrire** :
    - `.claude/arene.json` à partir du modèle : retire la section `jira` et `ronde.jql` si Jira n'est pas utilisé ; ne laisse aucun `<…>` ;
