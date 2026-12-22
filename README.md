@@ -86,3 +86,7 @@ Fais un fork, édite `plugins/equipe-dev/`, lance `./tests/test.sh`, augmente `v
 ## Le village (en préparation)
 
 `village/` contient la maquette et le plan d'un affichage en direct de l'équipe sous forme de village fantasy. Le mod n'est pas encore construit.
+
+## Licence
+
+[MIT](LICENSE) : utilise, copie et adapte l'équipe librement. Seul le propriétaire modifie ce dépôt ; pour ta propre version, fais un fork.
