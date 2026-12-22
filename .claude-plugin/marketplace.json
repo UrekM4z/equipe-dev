@@ -7,6 +7,11 @@
       "name": "equipe-dev",
       "source": "./plugins/equipe-dev",
       "description": "Chef, lead, backend, frontend, testeur et reviewer, avec un worktree par ticket"
+    },
+    {
+      "name": "equipe-dev-arene",
+      "source": "./plugins/equipe-dev-arene",
+      "description": "Village de l'équipe : les agents et leurs tickets en direct, à côté de la conversation"
     }
   ]
 }

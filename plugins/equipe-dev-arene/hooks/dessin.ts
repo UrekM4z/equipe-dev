@@ -1,0 +1,178 @@
+// Le village en SVG, dans le cadre 1080 × 780 de maquette/village.html.
+// Deux dessins superposés : le décor, qui ne change jamais, et la vie du village, redessinée à chaque événement.
+import type { Role, Village } from '../types'
+import { ROLES, compter, couper, etapesDe, fraction, lignesAgents, lignesTickets, livres } from './etat'
+import type { LigneAgent } from './etat'
+
+/** Limite du moteur pour un dessin SVG. */
+export const MAX_SVG = 131072
+
+/** Position du bâtiment, puis étiquette : milieu, bord posé en y, et sens. */
+const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number; dessus?: true }> = {
+  lead: { x: 196, y: 472, ex: 199, ey: 533 },
+  frontend: { x: 434, y: 342, ex: 222, ey: 304, dessus: true },
+  backend: { x: 385, y: 603, ex: 389, ey: 663 },
+  testeur: { x: 581, y: 469, ex: 581, ey: 527 },
+  reviewer: { x: 810, y: 477, ex: 866, ey: 537 },
+}
+const VERRE = 'fill="#0c1428" fill-opacity=".74" stroke="#fff" stroke-opacity=".3"'
+
+const xml = (s: string) =>
+  s
+    // Un caractère de contrôle ou un demi-emoji rendrait tout le dessin illisible.
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+const n = (x: number) => String(Math.round(x * 10) / 10)
+const large = (s: string, taille: number) => [...s].length * taille * 0.56
+const txt = (x: number, y: number, taille: number, s: string, plus = '') =>
+  `<text x="${n(x)}" y="${n(y)}" font-size="${n(taille)}" ${plus}>${xml(s)}</text>`
+const cadre = (contenu: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="780" viewBox="0 0 1080 780">${contenu}</svg>`
+
+export const decor = (vallee: string) =>
+  cadre(
+    `<defs><clipPath id="c"><rect width="1080" height="780" rx="16"/></clipPath></defs>` +
+      `<image href="data:image/webp;base64,${vallee}" width="1080" height="780" preserveAspectRatio="none" clip-path="url(#c)"/>`,
+  )
+
+function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites: number; total: number }) {
+  const tour = 2 * Math.PI * r
+  const part = l.total > 0 ? l.faites / l.total : 0
+  return (
+    `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#0a101e" fill-opacity=".6" stroke="#fff" stroke-opacity=".18" stroke-width="${n(r / 3.5)}"/>` +
+    (part > 0
+      ? `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="none" stroke="${couleur}" stroke-width="${n(r / 3.5)}" stroke-dasharray="${n(tour * part)} ${n(tour)}" transform="rotate(-90 ${n(cx)} ${n(cy)})"/>`
+      : '') +
+    txt(cx, cy + r * 0.24, r * 0.68, fraction(l), 'fill="#fff" font-weight="700" text-anchor="middle"')
+  )
+}
+
+/** L'étiquette d'un agent. `k` grossit le texte quand le panneau est étroit. */
+function etiquette(l: LigneAgent, k: number, compact: boolean): string {
+  const { nom, couleur } = ROLES[l.role]
+  const place = PLACES[l.role]
+  const t = 11 * k
+  const occupe = l.actifs.length > 0
+  const lignes: { s: string; plus: string; barre?: { faites: number; total: number } }[] = [
+    { s: nom, plus: 'fill="#fff" font-weight="700"' },
+  ]
+  if (!occupe) lignes.push({ s: '💤 au repos', plus: 'fill="#c9d6ea"' })
+  else {
+    if (!compact) lignes.push({ s: `● ${couper(l.fait, 34)}`, plus: `fill="${couleur}"` })
+    const montres = compact && l.actifs.length > 1 ? [] : l.actifs.slice(0, 3)
+    for (const a of montres) {
+      const nomTicket = compact
+        ? couper(a.cle ?? a.mission, 12)
+        : couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 26)
+      lignes.push({ s: nomTicket, plus: 'fill="#fde68a" font-weight="600"', barre: compact ? undefined : compter(a.taches) })
+    }
+    const reste = l.actifs.length - montres.length
+    if (reste > 0) lignes.push({ s: montres.length ? `+ ${reste} de plus` : `${reste} missions`, plus: 'fill="#fde68a"' })
+  }
+  const r = occupe ? 14 * k : 0
+  const gauche = 9 * k + (r ? 2 * r + 9 * k : 0)
+  const w = gauche + Math.max(...lignes.map(i => large(i.s, t) + (i.barre ? 74 * k : 0))) + 10 * k
+  const h = lignes.length * t * 1.35 + 11 * k
+  const x = Math.min(Math.max(place.ex - w / 2, 6), 1074 - w)
+  const y = place.dessus ? place.ey - h : Math.min(place.ey, 774 - h)
+  return (
+    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${VERRE}/>` +
+    (r ? anneau(x + 9 * k + r, y + h / 2, r, couleur, l) : '') +
+    lignes
+      .map((ligne, i) => {
+        const base = y + 5 * k + t * (1.35 * i + 1.02)
+        const droite = x + w - 10 * k
+        return (
+          txt(x + gauche, base, t, ligne.s, ligne.plus) +
+          (ligne.barre ? jauge(droite - 66 * k, base - 4 * k, 36 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
+        )
+      })
+      .join('')
+  )
+}
+
+const jauge = (x: number, y: number, w: number, h: number, couleur: string, l: { faites: number; total: number }) =>
+  `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" fill="#fff" fill-opacity=".2"/>` +
+  (l.faites > 0 ? `<rect x="${n(x)}" y="${n(y)}" width="${n((w * l.faites) / l.total)}" height="${n(h)}" rx="${n(h / 2)}" fill="${couleur}"/>` : '')
+
+/** Le panneau « Tickets en cours » en haut à droite, sept lignes au plus. */
+function tableau(v: Village): string {
+  const lignes = lignesTickets(v)
+  const montrees = lignes.slice(0, 7)
+  if (montrees.length === 0) return ''
+  const h = 34 + montrees.length * 26 + (lignes.length > 7 ? 18 : 0)
+  return (
+    `<rect x="730" y="14" width="336" height="${h}" rx="16" ${VERRE}/>` +
+    txt(746, 32, 11, 'Tickets en cours', 'fill="#fff" font-weight="700"') +
+    montrees
+      .map((l, i) => {
+        const y = 40 + i * 26
+        return (
+          `<rect x="738" y="${y}" width="320" height="23" rx="9" fill="${l.actif ? '#fbbf24' : '#fff'}" fill-opacity="${l.actif ? '.18' : '.06'}"/>` +
+          txt(746, y + 15.5, 11, couper(l.cle, 11), 'fill="#fde68a" font-weight="700"') +
+          txt(822, y + 15.5, 11, couper(l.titre, 15), 'fill="#fff"') +
+          txt(984, y + 15.5, 10, couper(l.ou, 14), 'fill="#dbe4f3" text-anchor="end"') +
+          jauge(990, y + 10, 34, 3, l.couleur, l) +
+          txt(1052, y + 15.5, 11, fraction(l), 'fill="#fff" font-weight="700" text-anchor="end"')
+        )
+      })
+      .join('') +
+    (lignes.length > 7 ? txt(746, h + 6, 10, `+ ${lignes.length - 7} de plus`, 'fill="#dbe4f3"') : '')
+  )
+}
+
+function personnage(l: LigneAgent, images: Record<string, string>, anime: boolean): string {
+  const { x, y } = PLACES[l.role]
+  const { sprite, couleur } = ROLES[l.role]
+  const boite = `x="${x - 100}" y="${y - 18}" width="70" height="70"`
+  const halo = l.actifs.length
+    ? `<radialGradient id="h-${l.role}"><stop offset="0" stop-color="${couleur}" stop-opacity=".55"/><stop offset="1" stop-color="${couleur}" stop-opacity="0"/></radialGradient>` +
+      `<ellipse class="halo" cx="${x}" cy="${y - 35}" rx="110" ry="85" fill="url(#h-${l.role})"/>`
+    : ''
+  const bande = images[`${sprite}_anim`]
+  if (l.actifs.length && anime && bande) {
+    return `${halo}<svg ${boite} viewBox="0 0 84 84"><image class="travail" href="data:image/webp;base64,${bande}" width="672" height="84"/></svg>`
+  }
+  const fixe = images[sprite]
+  return halo + (fixe ? `<image class="repos" ${boite} href="data:image/webp;base64,${fixe}"/>` : '')
+}
+
+const STYLE =
+  '<style>text{font-family:Inter,"Segoe UI",system-ui,sans-serif}' +
+  '@keyframes travail{to{transform:translateX(-672px)}}.travail{animation:travail .9s steps(8) infinite}' +
+  '@keyframes repos{50%{transform:translateY(-2px)}}.repos{animation:repos 3s ease-in-out infinite}' +
+  '@keyframes halo{50%{opacity:.55}}.halo{animation:halo 2.4s ease-in-out infinite}' +
+  '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo{animation:none}}</style>'
+
+/** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
+export function vie(v: Village, images: Record<string, string>, largeur: number): string {
+  const compact = estCompact(largeur)
+  const k = compact ? Math.min(2.1, Math.max(1.35, 1080 / largeur)) : 1
+  const agents = lignesAgents(v)
+  const livre = `✅ Livré · ${livres(v)}`
+  const wl = large(livre, 12 * k) + 22 * k
+  const xl = Math.min(949, 1074 - wl / 2)
+  const dessiner = (anime: boolean) =>
+    cadre(
+      STYLE +
+        agents.map(l => personnage(l, images, anime)).join('') +
+        `<rect x="${n(xl - wl / 2)}" y="${n(338 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
+        txt(xl, 338 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
+        agents.map(l => etiquette(l, k, compact)).join('') +
+        (compact ? '' : tableau(v)),
+    )
+  const svg = dessiner(true)
+  return svg.length <= MAX_SVG ? svg : dessiner(false)
+}
+
+export const estCompact = (largeur: number) => largeur < 860
+
+/** Le village en une phrase, pour un lecteur d'écran. */
+export const resume = (v: Village) =>
+  lignesAgents(v)
+    .map(l => `${ROLES[l.role].nom} : ${l.actifs.map(a => `${a.cle ?? a.mission}, ${etapesDe(a)}, ${fraction(compter(a.taches))}`).join(' ; ') || 'au repos'}`)
+    .join('. ')
