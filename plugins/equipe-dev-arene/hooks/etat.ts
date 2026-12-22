@@ -127,6 +127,11 @@ export type LigneAgent = {
   fait: string
 }
 export type LigneTicket = {
+  /** Clé seule du ticket ; `cle` porte aussi le numéro de PR. */
+  id: string
+  /** Pour un agent sans ticket dans la file : lui, à la place du ticket. */
+  agentId?: string
+  role: Role
   cle: string
   titre: string
   ou: string
@@ -167,6 +172,8 @@ export function lignesTickets(v: Village): LigneTicket[] {
     const compte = dernier ? compter(chez.flatMap(a => a.taches)) : (suivi ?? { faites: 0, total: 0 })
     const role = dernier?.role ?? suivi?.role
     return {
+      id: t.cle,
+      role: role ?? 'lead',
       cle: t.pr ? `${t.cle} #${t.pr}` : t.cle,
       titre: t.titre,
       ou: dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (REPOS[t.etat] ?? t.etat),
@@ -181,6 +188,9 @@ export function lignesTickets(v: Village): LigneTicket[] {
   const hors = actifs
     .filter(a => !a.cle || !cles.has(a.cle))
     .map(a => ({
+      id: a.cle ?? a.id,
+      agentId: a.cle ?? a.id,
+      role: a.role,
       cle: a.cle ?? '—',
       titre: a.mission,
       ou: `${ROLES[a.role].emoji} ${ROLES[a.role].lieu}`,

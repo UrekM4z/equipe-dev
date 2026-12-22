@@ -1,7 +1,7 @@
 // Le village en SVG, dans le cadre 1080 × 780 de maquette/village.html.
 // Deux dessins superposés : le décor, qui ne change jamais, et la vie du village, redessinée à chaque événement.
 import type { Role, Village } from '../types'
-import { ROLES, compter, couper, etapesDe, fraction, lignesAgents, lignesTickets, livres } from './etat'
+import { ROLES, compter, couper, etapesDe, fraction, lignesAgents, livres } from './etat'
 import type { LigneAgent } from './etat'
 
 /** Limite du moteur pour un dessin SVG. */
@@ -99,32 +99,6 @@ const jauge = (x: number, y: number, w: number, h: number, couleur: string, l: {
   `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" fill="#fff" fill-opacity=".2"/>` +
   (l.faites > 0 ? `<rect x="${n(x)}" y="${n(y)}" width="${n((w * l.faites) / l.total)}" height="${n(h)}" rx="${n(h / 2)}" fill="${couleur}"/>` : '')
 
-/** Le panneau « Tickets en cours » en haut à droite, sept lignes au plus. */
-function tableau(v: Village): string {
-  const lignes = lignesTickets(v)
-  const montrees = lignes.slice(0, 7)
-  if (montrees.length === 0) return ''
-  const h = 34 + montrees.length * 26 + (lignes.length > 7 ? 18 : 0)
-  return (
-    `<rect x="730" y="14" width="336" height="${h}" rx="16" ${VERRE}/>` +
-    txt(746, 32, 11, 'Tickets en cours', 'fill="#fff" font-weight="700"') +
-    montrees
-      .map((l, i) => {
-        const y = 40 + i * 26
-        return (
-          `<rect x="738" y="${y}" width="320" height="23" rx="9" fill="${l.actif ? '#fbbf24' : '#fff'}" fill-opacity="${l.actif ? '.18' : '.06'}"/>` +
-          txt(746, y + 15.5, 11, couper(l.cle, 11), 'fill="#fde68a" font-weight="700"') +
-          txt(822, y + 15.5, 11, couper(l.titre, 15), 'fill="#fff"') +
-          txt(984, y + 15.5, 10, couper(l.ou, 14), 'fill="#dbe4f3" text-anchor="end"') +
-          jauge(990, y + 10, 34, 3, l.couleur, l) +
-          txt(1052, y + 15.5, 11, fraction(l), 'fill="#fff" font-weight="700" text-anchor="end"')
-        )
-      })
-      .join('') +
-    (lignes.length > 7 ? txt(746, h + 6, 10, `+ ${lignes.length - 7} de plus`, 'fill="#dbe4f3"') : '')
-  )
-}
-
 function personnage(l: LigneAgent, images: Record<string, string>, anime: boolean): string {
   const { x, y } = PLACES[l.role]
   const { sprite, couleur } = ROLES[l.role]
@@ -162,11 +136,30 @@ export function vie(v: Village, images: Record<string, string>, largeur: number)
         agents.map(l => personnage(l, images, anime)).join('') +
         `<rect x="${n(xl - wl / 2)}" y="${n(338 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
         txt(xl, 338 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
-        agents.map(l => etiquette(l, k, compact)).join('') +
-        (compact ? '' : tableau(v)),
+        agents.map(l => etiquette(l, k, compact)).join(''),
     )
   const svg = dessiner(true)
   return svg.length <= MAX_SVG ? svg : dessiner(false)
+}
+
+/**
+ * Zones cliquables posées sur la carte, en colonnes : `vide` puis `haut`, en pourcentage de la carte.
+ * Tout est relatif à la carte, donc aligné quelle que soit la taille du panneau ou de la police.
+ */
+export const COLONNES: { largeur: number; zones: { role: Role; vide: number; haut: number }[] }[] = [
+  { largeur: 7, zones: [] },
+  // L'étiquette de la forge est à gauche de son bâtiment, au-dessus du château.
+  { largeur: 21, zones: [{ role: 'frontend', vide: 31, haut: 9 }, { role: 'lead', vide: 4, haut: 32 }] },
+  { largeur: 19, zones: [{ role: 'frontend', vide: 26, haut: 22 }, { role: 'backend', vide: 14, haut: 31 }] },
+  { largeur: 17, zones: [{ role: 'testeur', vide: 50, haut: 27 }] },
+  { largeur: 22, zones: [{ role: 'reviewer', vide: 51, haut: 26 }] },
+]
+
+/** Une zone transparente aux proportions exactes de sa place sur la carte. */
+export function zone(largeur: number, haut: number): string {
+  const w = n((1080 * largeur) / 100)
+  const h = n((780 * haut) / 100)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#fff" fill-opacity="0"/></svg>`
 }
 
 export const estCompact = (largeur: number) => largeur < 860
