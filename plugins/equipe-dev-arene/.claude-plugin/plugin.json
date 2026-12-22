@@ -1,0 +1,6 @@
+{
+  "name": "equipe-dev-arene",
+  "version": "0.1.0",
+  "description": "Village de l'équipe : les agents d'equipe-dev et leurs tickets en direct",
+  "types": "./types/index.d.ts"
+}
