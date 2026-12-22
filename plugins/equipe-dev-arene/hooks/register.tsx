@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Actif, Demande, Envoi, Fenetre, Message, Projet, Role, Sources, Village } from '../types'
-import { COLONNES, decor, estCompact, resume, vie, zone } from './dessin'
+import { COLONNES, decor, estCompact, grossir, resume, vie, zone } from './dessin'
 import {
   GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
 } from './discussion'
@@ -15,7 +15,9 @@ import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
+import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, voiesDorees, DEMO } from './trajets'
 import { habiller } from './verre'
+import { dorure, wagonnet } from './voies'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
@@ -26,8 +28,10 @@ const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { sh
 const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
 const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
 const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
+const trafic = atom({ plugin: 'equipe-dev-arene', key: 'trafic' } as const, TRAFIC_VIDE, { shape: 'trafic-1' })
 
-const IMAGES = ['flou', 'vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
+const IMAGES = [...WAGONS, 'flou', 'vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
 const chargerImages = ($: EngineInterface) =>
   (images ??= Promise.all(
@@ -105,8 +109,16 @@ async function relever($: EngineInterface) {
     }
     await releverProjet($, ici)
   } finally {
+    await sansGener($, () => circuler($))
     releveEnCours = false
   }
+}
+
+/** Fait partir et arriver les wagonnets. */
+async function circuler($: EngineInterface) {
+  const avant = await read($, trafic)
+  const suivant = avancer(avant, await read($, village), (await read($, projet)).passages, await $.clock.now())
+  if (suivant !== avant) await update($, trafic, () => suivant)
 }
 
 /** Ce que la veille, la ronde et les agents ont laissé dans le dossier d'état. */
@@ -369,10 +381,23 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'arene' }, async $ => {
+  on('command.run', { command: 'arene' }, async ($, e) => {
     await sansGener($, () => relever($))
+    const [mot, cle] = e.args.trim().split(/\s+/)
+    let text = 'Village ouvert.'
+    if (mot === 'suivre') {
+      const connu = (await read($, village)).tickets.find(t => t.etat !== 'termine' && t.cle.toLowerCase() === cle?.toLowerCase())
+      if (!connu) return { text: `Ticket ${cle ?? ''} introuvable dans la file.` }
+      await update($, trafic, t => ({ ...t, suivi: connu.cle }))
+      text = `Ticket suivi : ${connu.cle}.`
+    } else if (mot === 'demo') {
+      const scenes = demonstration(await $.clock.now())
+      await update($, trafic, t => ({ ...t, attente: [...t.attente, ...scenes] }))
+      await sansGener($, () => circuler($))
+      text = 'Démonstration : deux tickets fictifs traversent le village en 40 secondes, avec un renvoi. Aucun vrai ticket n’est touché.'
+    }
     await $.ui.open({ id: PANNEAU, title: TITRE })
-    return { text: 'Village ouvert.' }
+    return { text }
   })
 
   on('agent.spawn', async ($, e, next) => {
@@ -456,7 +481,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
     const v: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
-    const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), maintenant: await $.clock.now() }
+    const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), maintenant: await $.clock.now() }
     const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
@@ -477,6 +502,7 @@ export const register: Register = on => {
       },
       confirmer: demande => (f ? sansGener($, () => confirmer($, f, demande)) : Promise.resolve()),
       relire: () => sansGener($, () => relireSources($, true)),
+      suivre: cle => update($, trafic, ({ suivi: _, ...t }) => (cle ? { ...t, suivi: cle } : t)),
       ecrire: texte => {
         brouillon = texte
       },
@@ -490,9 +516,11 @@ export const register: Register = on => {
       </outils.Box>
     ) : null
     const agents = lignesAgents(v)
-    const tickets = lignesTickets(v)
+    const { trafic: t } = donnees
+    const tickets = lignesTickets(v, enRoute(t))
+    const retours = renvoyes(t)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)
-    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets · ✅ ${livres(v)} livrés`
+    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets${t.enCours.length ? ` · 🛤️ ${t.enCours.length} en route` : ''}${retours ? ` · 🔴 ${retours} renvoyé${retours > 1 ? 's' : ''}` : ''} · ✅ ${livres(v)} livrés`
 
     if (e.surface === 'terminal') {
       const { Box, Text, Button } = $.ui.resolve(e)
@@ -518,15 +546,24 @@ export const register: Register = on => {
           <Box gap={1} flexWrap="wrap">
             {agents.map(l => <Button key={`voir-${l.role}`} onPress={() => gestes.ouvrir(fenetreDe(l.role))}>{ROLES[l.role].nom}</Button>)}
           </Box>
-          {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12)}
+          {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12)}
         </Box>
       )
     }
 
     const { Box, Text, Svg } = $.ui.resolve(e)
     const { Button } = outils
+    const suivi = suiviDe(t, v.tickets)
+    const calques = [
+      { source: dorure(voiesDorees(t, suivi)), alt: `Chemin de ${suivi}` },
+      ...t.enCours.slice(0, 6).map(x => ({
+        source: wagonnet(x, sprites ?? {}, x.cle === suivi || x.cle === DEMO, grossir(largeur)),
+        alt: `Wagonnet ${x.cle}${x.legs[0]?.retour ? ', renvoyé' : ''}`,
+      })),
+    ].filter(c => c.source !== '')
     const dessin = [
       <Svg source={decor(sprites?.vallee ?? '')} alt="La vallée du village" />,
+      ...calques.map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={c.source} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
         <Svg source={vie(v, sprites ?? {}, largeur)} alt={resume(v)} />
       </Box>,
@@ -552,7 +589,7 @@ export const register: Register = on => {
           ))}
         </Box>
         {!compact && !f && (
-          <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, gestes, 7)}</Box>
+          <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, t, gestes, 7)}</Box>
         )}
         {!compact && f && (
           // En haut à droite, là où il n'y a pas de bâtiment : toute la carte reste cliquable.
@@ -570,7 +607,7 @@ export const register: Register = on => {
         {bandeau}
         {carte}
         {compact && !f && occupes > 0 && auTravail(outils, v)}
-        {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12))}
+        {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12))}
       </Box>
     )
   })

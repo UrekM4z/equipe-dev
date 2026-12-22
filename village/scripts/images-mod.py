@@ -35,5 +35,7 @@ travaux = [("vallee.jpg", "vallee.webp", "RGB", None, 55)]
 for nom in ("chef", "forgeron", "sorcier", "aventurier", "marchand"):
     travaux.append((f"images/{nom}.png", f"{nom}.webp", "RGBA", (CASE, CASE), 75))
     travaux.append((f"images/{nom}_anim.png", f"{nom}_anim.webp", "RGBA", (CASE * 8, CASE), 60))
+for nom in ("parchemins", "potions", "armes", "potions_retour", "armes_retour"):
+    travaux.append((f"images/wagon_{nom}.png", f"wagon_{nom}.webp", "RGBA", (CASE * 16, CASE), 60))
 with ThreadPoolExecutor(4) as equipe:
     list(equipe.map(lambda t: preparer(*t), travaux))

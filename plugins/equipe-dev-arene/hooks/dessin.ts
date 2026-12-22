@@ -26,11 +26,11 @@ export const xml = (s: string) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
-const n = (x: number) => String(Math.round(x * 10) / 10)
-const large = (s: string, taille: number) => [...s].length * taille * 0.56
+export const n = (x: number) => String(Math.round(x * 10) / 10)
+export const large = (s: string, taille: number) => [...s].length * taille * 0.56
 const txt = (x: number, y: number, taille: number, s: string, plus = '') =>
   `<text x="${n(x)}" y="${n(y)}" font-size="${n(taille)}" ${plus}>${xml(s)}</text>`
-const cadre = (contenu: string) =>
+export const cadre = (contenu: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="780" viewBox="0 0 1080 780">${contenu}</svg>`
 
 export const decor = (vallee: string) =>
@@ -125,7 +125,7 @@ const STYLE =
 /** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
 export function vie(v: Village, images: Record<string, string>, largeur: number): string {
   const compact = estCompact(largeur)
-  const k = compact ? Math.min(2.1, Math.max(1.35, 1080 / largeur)) : 1
+  const k = grossir(largeur)
   const agents = lignesAgents(v)
   const livre = `✅ Livré · ${livres(v)}`
   const wl = large(livre, 12 * k) + 22 * k
@@ -162,6 +162,8 @@ export function zone(largeur: number, haut: number): string {
 }
 
 export const estCompact = (largeur: number) => largeur < 860
+/** De combien grossir le texte de la carte quand le panneau est étroit. */
+export const grossir = (largeur: number) => (estCompact(largeur) ? Math.min(2.1, Math.max(1.35, 1080 / largeur)) : 1)
 
 /** Le village en une phrase, pour un lecteur d'écran. */
 export const resume = (v: Village) =>

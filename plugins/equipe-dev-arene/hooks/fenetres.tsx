@@ -1,7 +1,7 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Demande, Fenetre, Fils, Message, Onglet, Projet, Role, Sources, Tache, Village } from '../types'
+import type { Demande, Fenetre, Fils, Message, Onglet, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
 import { CLAIR, DOUX } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
@@ -9,6 +9,7 @@ import type { Sujet } from './discussion'
 import { dessinFil } from './fil'
 import { bord, panneau, portrait } from './verre'
 import type { Verre } from './verre'
+import { enRoute, etapes, suiviDe } from './trajets'
 import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
@@ -25,6 +26,8 @@ export type Gestes = {
   demander: (f: Fenetre, faire: (consigne: string) => Demande) => Promise<unknown>
   confirmer: (d: Demande) => Promise<unknown>
   relire: () => Promise<unknown>
+  /** Dore le chemin de ce ticket ; sans clé, revient au choix automatique. */
+  suivre: (cle: string | undefined) => Promise<unknown>
 }
 
 const PASTILLE: Record<Sujet['statut'], string> = { general: '💬', encours: '🔵', avenir: '🟡', termine: '🟢' }
@@ -48,7 +51,7 @@ export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
   type: 'agent', role, onglet: sujet ? 'discussion' : (ONGLETS[role][0]?.[0] ?? 'discussion'), ...(sujet ? { sujet } : {}),
 })
 
-export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; maintenant: number }
+export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; trafic: Trafic; maintenant: number }
 
 export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
   return f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
@@ -243,7 +246,10 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   const { cle } = f
   if (f.demande) return cadre(o, `📜 ${cle}`, 'À confirmer', g, confirmation(o, { ...f, demande: f.demande }, g))
   const ticket = d.v.tickets.find(t => t.cle === cle)
-  const ligne = lignesTickets(d.v).find(l => l.id === cle)
+  const ligne = lignesTickets(d.v, enRoute(d.trafic)).find(l => l.id === cle)
+  const chemin = etapes(d.trafic, cle)
+  const renvois = d.trafic.parcours[cle]?.renvois ?? 0
+  const suivi = suiviDe(d.trafic, d.v.tickets) === cle
   const presents = Object.values(d.v.actifs).filter(a => a.cle === cle)
   const passes = d.projet.passages[cle] ?? {}
   const { site, depot } = d.projet
@@ -252,6 +258,8 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   return cadre(o, `📜 ${cle}${ticket?.pr ? ` · PR #${ticket.pr}` : ''}`, couper(ticket?.titre || ligne?.titre || '', 90), g, (
     <Box flexDirection="column" gap={1}>
       <Text color={CLAIR}>{ligne ? `${ligne.ou} · ${fraction(ligne)}` : '✅ terminé'}</Text>
+      {chemin !== '' && <Text color={DOUX} size="footnote">{chemin}</Text>}
+      {renvois > 0 && <Text color="#ff8a80" size="footnote">↩ Renvoyé {renvois} fois</Text>}
       {roles.map(r => {
         const actif = presents.find(a => a.role === r)
         return (
@@ -266,6 +274,11 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
         {ticket?.etat === 'a-valider' && <Button key="valider" variant="primary" onPress={() => g.demander(f, () => demandeValidation(cle))}>✓ Valider le plan</Button>}
         {ticket?.pr ? <Button key="relire-pr" onPress={() => g.demander(f, () => demandeRelecture([`#${ticket.pr}`]))}>🔎 Envoyer au Marchand</Button> : null}
         {ticket?.branche ? <Button key="tester" onPress={() => g.demander(f, () => demandeEssai(cle))}>🧪 Tester</Button> : null}
+        {ticket && ticket.etat !== 'termine' ? (
+          <Button key="suivre" variant={suivi ? 'primary' : 'secondary'} onPress={() => g.suivre(d.trafic.suivi === cle ? undefined : cle)}>
+            {suivi ? '⭐ Suivi' : '☆ Suivre'}
+          </Button>
+        ) : null}
         <Button key="parler-chef" onPress={() => g.ouvrir(fenetreDe('lead', cle))}>💬 En parler au Chef</Button>
       </Box>
       <Box gap={2}>
@@ -298,9 +311,10 @@ export function auTravail({ Box, Text, Progress }: Outils, v: Village) {
 }
 
 /** La liste des tickets, chaque ligne ouvre sa fiche. */
-export function listeTickets(o: Outils, v: Village, g: Gestes, max: number) {
+export function listeTickets(o: Outils, v: Village, trafic: Trafic, g: Gestes, max: number) {
   const { Box, Text, Button } = o
-  const lignes = lignesTickets(v)
+  const lignes = lignesTickets(v, enRoute(trafic))
+  const suivi = suiviDe(trafic, v.tickets)
   return panneau(o, (
     <Box flexDirection="column" gap={0.5}>
       <Text color={CLAIR} weight="semibold">Tickets en cours</Text>
@@ -311,7 +325,7 @@ export function listeTickets(o: Outils, v: Village, g: Gestes, max: number) {
       {lignes.slice(0, max).map(l => (
         <Button key={`ticket-${l.id}`} plain label={`${l.cle} ${l.titre}`} onPress={() => g.ouvrir(l.agentId ? fenetreDe(l.role, l.agentId) : { type: 'ticket', cle: l.id })}>
           <Box key={`ligne-${l.id}`} justifyContent="space-between" gap={1} paddingX={1} paddingY={0.5} {...bord(o.v.ligne, o.v.bordDoux)} hover={{ backgroundColor: o.v.survol }}>
-            <Text color={l.actif ? '#fde68a' : CLAIR} weight={l.actif ? 'semibold' : 'regular'} wrap="truncate-end">{l.cle} · {couper(l.titre, 32)}</Text>
+            <Text color={l.actif || l.id === suivi ? '#fde68a' : CLAIR} weight={l.actif ? 'semibold' : 'regular'} wrap="truncate-end">{l.id === suivi ? '⭐ ' : ''}{l.cle} · {couper(l.titre, 32)}</Text>
             <Text color={DOUX} wrap="truncate-end">{l.ou} · {fraction(l)}</Text>
           </Box>
         </Button>

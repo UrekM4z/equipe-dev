@@ -161,8 +161,8 @@ const REPOS: Record<string, string> = {
 }
 const RANG: Record<string, number> = { encours: 1, 'a-valider': 2, attente: 3, suspendu: 4, livre: 5 }
 
-/** Les tickets à afficher : ceux qui sont chez un agent d'abord, puis la file. */
-export function lignesTickets(v: Village): LigneTicket[] {
+/** Les tickets à afficher : ceux qui sont chez un agent d'abord, puis la file. `routes` : où vont ceux qui sont en wagonnet. */
+export function lignesTickets(v: Village, routes: Record<string, string> = {}): LigneTicket[] {
   const actifs = Object.values(v.actifs)
   const connus = v.tickets.filter(t => t.etat !== 'termine')
   const cles = new Set(connus.map(t => t.cle))
@@ -177,7 +177,7 @@ export function lignesTickets(v: Village): LigneTicket[] {
       role: role ?? 'lead',
       cle: t.pr ? `${t.cle} #${t.pr}` : t.cle,
       titre: t.titre,
-      ou: dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (REPOS[t.etat] ?? t.etat),
+      ou: routes[t.cle] ? `🛤️ ${routes[t.cle]}` : dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (REPOS[t.etat] ?? t.etat),
       couleur: role ? ROLES[role].couleur : '#9fb3cf',
       faites: compte.faites,
       total: compte.total,

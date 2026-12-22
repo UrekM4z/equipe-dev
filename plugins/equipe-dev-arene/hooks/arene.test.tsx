@@ -4,6 +4,8 @@ import type { TestBody } from 'claude-code/testing'
 import { COLONNES, MAX_SVG, decor, vie } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
+import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, renvoyes, suiviDe, voiesDorees } from './trajets'
+import { chargement, dorure, wagonnet } from './voies'
 import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
@@ -622,5 +624,106 @@ test('un seul bouton Envoyer : le champ n’en demande pas un second à l’app'
   await ui.press({ key: 'parler-au-chef' })
   expect((await ui.find({ type: 'Input' }))?.props.submitLabel).toBeUndefined()
   expect((await textes(ui)).split('Envoyer').length - 1).toBe(1)
+  await ui.unmount()
+})
+
+const ticket = (etat = 'encours', cle = 'VIL-1') => ({ cle, titre: 'Connexion', etat, ordre: 1 })
+const chez = (role: 'backend' | 'frontend' | 'testeur' | 'reviewer', id = role as string, cle = 'VIL-1') => ({ [id]: { id, role, mission: '', action: '', taches: [], cle } })
+const lu = (t: typeof TRAFIC_VIDE) => t.enCours.map(x => `${x.metier}:${x.legs.map(l => (l.retour ? '-' : '') + l.route).join(',')}`)
+
+test('règles : un ticket back et front traverse le village, revient, puis est livré', () => {
+  let t = avancer(TRAFIC_VIDE, { ...VIDE, tickets: [ticket()] }, {}, 0)
+  expect(t.enCours).toEqual([])
+  const pas = (actifs: object, maintenant: number, etat = 'encours') => {
+    t = avancer(t, { ...VIDE, tickets: [ticket(etat)], actifs: actifs as never }, {}, maintenant)
+    return lu(t)
+  }
+  expect(pas(chez('backend'), 10_000)).toEqual(['back:c-a'])
+  expect(enRoute(t)).toEqual({ 'VIL-1': '→ Arbre' })
+  // Tant que le même agent travaille, rien ne repart.
+  expect(pas(chez('backend'), 20_000)).toEqual([])
+  expect(voiesDorees(t, 'VIL-1')).toEqual(['c-a'])
+  expect(pas(chez('frontend'), 30_000)).toEqual(['front:c-f'])
+  expect(pas(chez('testeur'), 40_000)).toEqual(['back:a-r', 'front:f-r'])
+  expect(t.enCours.map(chargement)).toEqual(['wagon_potions', 'wagon_armes'])
+  expect(pas(chez('reviewer'), 50_000)).toEqual(['back:r-m', 'front:r-m'])
+  // Le Sorcier est rappelé : seule sa partie revient, en rouge.
+  expect(pas(chez('backend', 'b2'), 60_000)).toEqual(['back:-r-m,-a-r'])
+  expect(t.enCours.map(chargement)).toEqual(['wagon_potions_retour'])
+  expect(enRoute(t)).toEqual({ 'VIL-1': '↩ Arbre' })
+  expect(renvoyes(t)).toBe(1)
+  expect(etapes(t, 'VIL-1')).toContain('🟠 Arbre')
+  expect(pas(chez('testeur', 't2'), 80_000)).toEqual(['back:a-r'])
+  // Relecture lancée pendant ce trajet : le suivant attend.
+  expect(pas(chez('reviewer', 'r2'), 81_000)).toEqual(['back:a-r'])
+  expect(pas({}, 80_000 + TRONCON)).toEqual(['back:r-m'])
+  expect(renvoyes(t)).toBe(0)
+  expect(pas({}, 100_000, 'livre')).toEqual(['back:m-d', 'front:m-d'])
+  expect(pas({}, 110_000, 'livre')).toEqual([])
+  expect(voiesDorees(t, 'VIL-1')).toEqual([])
+})
+
+test('règles : à l’ouverture on constate, sans rejouer les voyages passés', () => {
+  const passage = (agentId: string, date: string) => ({ agentId, statut: 'termine' as const, session: '', date })
+  const passages = { 'VIL-1': { backend: passage('b', '2026-01-01'), testeur: passage('t', '2026-01-02') } }
+  const v = { ...VIDE, tickets: [ticket()], actifs: chez('reviewer') as never }
+  const t = avancer(TRAFIC_VIDE, v, passages, 0)
+  expect(t.enCours).toEqual([])
+  expect(t.parcours['VIL-1']?.pos).toEqual({ back: 3 })
+  expect(avancer(t, v, passages, 5000)).toBe(t)
+  expect(suiviDe(t, v.tickets)).toBe('VIL-1')
+  // Un ticket inconnu des développeurs n'a pas de chemin à dessiner.
+  expect(avancer({ ...TRAFIC_VIDE, vus: [] }, v, {}, 0).enCours).toEqual([])
+})
+
+test('règles : les wagonnets tiennent dans la limite et ne dépendent que d’eux', () => {
+  const images = Object.fromEntries(['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(n => [`wagon_${n}`, 'A'.repeat(38_000)]))
+  for (const t of demonstration(0)) {
+    const svg = wagonnet(t, images, true, 2.1)
+    expect(svg.length > 38_000 && svg.length <= MAX_SVG).toBe(true)
+    expect(wagonnet({ ...t, debut: 9, fin: 99 }, images, true, 2.1)).toBe(svg)
+    expect(svg).not.toContain('NaN')
+  }
+  expect(dorure([])).toBe('')
+  expect(dorure(['c-a', 'm-d'])).toContain('#ffc83d')
+})
+
+test('le Sorcier prend un ticket : un wagonnet part, puis les rails restent dorés', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await m.horloge.advance(2000)
+  await $.agent.spawn({ subagentType: 'equipe-dev:backend', description: 'VIL-1 route', prompt: '' } as never)
+  await m.horloge.advance(2000)
+  const ui = await monter($, 140)
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))
+  expect(await alts()).toContain('Wagonnet VIL-1')
+  expect(await textes(ui)).toContain('→ Arbre')
+  await m.horloge.advance(TRONCON + 2000)
+  expect(await alts()).not.toContain('Wagonnet VIL-1')
+  expect(await alts()).toContain('Chemin de VIL-1')
+  await ui.unmount()
+})
+
+test('/arene suivre et /arene demo', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const arene = async (args: string) => (await $.command.run({ command: 'arene', args } as never)).text
+  expect(await arene('suivre vil-2')).toContain('VIL-2')
+  expect(await arene('suivre VIL-404')).toContain('introuvable')
+  const ui = await monter($, 140)
+  expect(await textes(ui)).toContain('⭐ VIL-2')
+  await ui.press({ key: 'ticket-VIL-2' })
+  await ui.press({ key: 'suivre' })
+  await ui.press({ key: 'fermer' })
+  expect(await textes(ui)).not.toContain('⭐ VIL-2')
+  const avant = m.tous[`${ETAT}/tickets.json`]
+  expect(await arene('demo')).toContain('Aucun vrai ticket')
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))
+  expect(await alts()).toContain('Wagonnet DEMO-1')
+  await m.horloge.advance(TRONCON * 5)
+  expect(await alts()).toContain('Wagonnet DEMO-1, renvoyé')
+  await m.horloge.advance(TRONCON * 6)
+  expect((await alts()).filter(a => a.startsWith('Wagonnet'))).toEqual([])
+  expect(m.tous[`${ETAT}/tickets.json`]).toBe(avant)
   await ui.unmount()
 })

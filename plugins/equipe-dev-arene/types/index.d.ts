@@ -30,6 +30,24 @@ export type Village = {
   avancement: Record<string, { role: Role; faites: number; total: number }>
 }
 
+/** Une voie : c château, a arbre, f forge, r arène, m marché, d livré. */
+export type Route = 'c-a' | 'c-f' | 'a-r' | 'f-r' | 'r-m' | 'm-d'
+export type Metier = 'back' | 'front'
+/** Un wagonnet : un ou plusieurs tronçons à la suite, entre deux instants. */
+export type Trajet = { id: string; cle: string; metier: Metier; legs: { route: Route; retour: boolean }[]; debut: number; fin: number }
+/** Où en est chaque partie d'un ticket, de 0 (château) à 4 (livré), et combien de fois il est revenu. */
+export type Parcours = { pos: Partial<Record<Metier, number>>; renvois: number }
+export type Trafic = {
+  /** Agents déjà pris en compte ; absent tant que rien n'a été lu. */
+  vus?: string[]
+  parcours: Record<string, Parcours>
+  attente: Trajet[]
+  enCours: Trajet[]
+  /** Ticket choisi par l'utilisateur, et dernier qui a bougé. */
+  suivi?: string
+  dernier?: string
+}
+
 /** Un message d'un fil de discussion. */
 export type Message = { de: 'moi' | 'agent' | 'info'; texte: string; heure: number }
 /** Les fils, par clé `<rôle>|<ticket>` ; le fil général du Chef est `lead|general`. */
@@ -106,6 +124,7 @@ declare module 'claude-code' {
       fenetre: Shaped<{ ouverte?: Fenetre; annonce?: string }>
       projet: Shaped<Projet>
       sources: Shaped<Sources>
+      trafic: Shaped<Trafic>
     }
   }
 }
