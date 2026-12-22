@@ -5,13 +5,16 @@ import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
+import type { Trajet } from '../types'
+import { EFFETS, PORTES, SILHOUETTES, VOIES } from './gares'
+import { lueur, vivant } from './vivant'
 import { dorure, wagonnet } from './voies'
 import {
   BADGES, PROFIL_VIDE, compterBloquants, gagner, gainOutil, lireProfil, lireSaison, niveauDe, profilDemo, saisonDe, titreDe, xpDuJour,
 } from './jeu'
 import { ambiance, auras, eclat } from './magie'
 import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
-import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
+import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -708,6 +711,40 @@ test('règles : les wagonnets tiennent dans la limite et ne dépendent que d’e
   }
   expect(dorure([])).toBe('')
   expect(dorure(['c-a', 'm-d'])).toContain('#ffc83d')
+})
+
+test('règles : chaque voie part d’une porte et arrive à une porte, que le wagonnet ouvre', () => {
+  for (const v of Object.values(VOIES)) {
+    const [[de, a], [vers, b]] = v.gares
+    expect(a > 0 && a < b && b <= 1 && de in PORTES && vers in PORTES).toBe(true)
+  }
+  const images = { wagon_parchemins: 'AAAA', portes: 'BBBB' }
+  const trajet = { id: 'x', cle: 'VIL-1', metier: 'back', debut: 0, fin: 1, legs: [{ route: 'c-a', retour: false }, { route: 'a-r', retour: false }] } satisfies Trajet
+  const svg = wagonnet(trajet, images, false, 1)
+  // Une porte au départ et une à l'arrivée de chaque tronçon, et le mur qui passe devant.
+  expect(svg.split('<clipPath').length - 1).toBe(4)
+  expect(svg.split('href="#planche"').length - 1).toBe(4)
+  expect(svg).toContain('mask="url(#w)"')
+  // Sans la planche des portes ouvertes, le wagonnet roule quand même.
+  expect(wagonnet(trajet, { wagon_parchemins: 'AAAA' }, false, 1)).not.toContain('#planche')
+})
+
+test('la lave, les feux et les lumières sont animés, la lueur du survol épouse chaque bâtiment', async ($, on) => {
+  monde(on)
+  const svg = vivant()
+  expect(svg.length < MAX_SVG && !/NaN|undefined/.test(svg)).toBe(true)
+  expect(vivant()).toBe(svg)
+  expect(EFFETS.feux.length).toBe(6)
+  await $.session.start(DEMARRAGE)
+  // `findAll` ne rend pas les survols : on lit l'arbre dessiné.
+  const arbre = JSON.stringify(await $.ui.render({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 140 } } as never))
+  const survols = [...arbre.matchAll(/"hover":(\{[^}]*\})/g)].map(x => JSON.parse(x[1] ?? '{}') as { scope?: string; display?: string })
+  for (const role of NOMS_ROLES) {
+    expect(SILHOUETTES[role].startsWith('M') && lueur(role).includes('#ffc83d')).toBe(true)
+    // La zone cliquable et la lueur sont dans le même groupe ; plus de carré de couleur.
+    expect(survols.filter(h => h.scope === `lieu-${role}`).map(h => h.display ?? '').sort()).toEqual(['', 'flex'])
+  }
+  expect(arbre).not.toContain('8fc2ff')
 })
 
 test('le Sorcier prend un ticket : un wagonnet part, puis les rails restent dorés', async ($, on) => {

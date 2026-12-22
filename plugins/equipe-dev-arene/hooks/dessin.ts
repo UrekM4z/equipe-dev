@@ -16,9 +16,9 @@ export const TAILLE = 48
 type Place = { x: number; y: number; px: number; py: number }
 /** Position du bâtiment, pieds du personnage (`px`, `py`), puis étiquette dessous : milieu et bord haut, sans dépasser `min` à gauche ni `max` à droite. Celle du Forgeron finit à gauche de la forge (`droite`, `bas`), pour laisser voir les rails. */
 export const PLACES: Record<Role, Place & ({ ex: number; ey: number; min?: number; max?: number } | { droite: number; bas: number })> = {
-  lead: { x: 196, y: 472, px: 136, py: 505, ex: 184, ey: 516 },
-  frontend: { x: 434, y: 342, px: 497, py: 358, droite: 386, bas: 334 },
-  backend: { x: 385, y: 603, px: 332, py: 630, ex: 385, ey: 641 },
+  lead: { x: 196, y: 472, px: 136, py: 505, ex: 184, ey: 516, max: 240 },
+  frontend: { x: 434, y: 342, px: 503, py: 348, droite: 386, bas: 334 },
+  backend: { x: 385, y: 603, px: 313, py: 568, ex: 385, ey: 641 },
   testeur: { x: 581, y: 469, px: 592, py: 536, ex: 592, ey: 547, max: 736 },
   reviewer: { x: 810, y: 477, px: 784, py: 534, ex: 850, ey: 545, min: 744 },
 }
@@ -138,7 +138,7 @@ function personnage(l: LigneAgent, images: Record<string, string>, anime: boolea
   const { sprite, couleur } = ROLES[l.role]
   const boite = `x="${n(px - TAILLE / 2)}" y="${n(py - TAILLE * 0.92)}" width="${TAILLE}" height="${TAILLE}"`
   const halo = l.actifs.length
-    ? `<radialGradient id="h-${l.role}"><stop offset="0" stop-color="${couleur}" stop-opacity=".4"/><stop offset="1" stop-color="${couleur}" stop-opacity="0"/></radialGradient>` +
+    ? `<radialGradient id="h-${l.role}"><stop offset="0" stop-color="${couleur}" stop-opacity=".16"/><stop offset="1" stop-color="${couleur}" stop-opacity="0"/></radialGradient>` +
       `<ellipse class="halo" cx="${x}" cy="${y - 23}" rx="80" ry="60" fill="url(#h-${l.role})"/>`
     : ''
   const bande = images[`${sprite}_anim`]
@@ -178,9 +178,9 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
 
 /** Zones cliquables, une par personnage (bâtiment et étiquette), rangées en colonnes : de `x` à `x + l`, puis de `y` à `y + h`. */
 const ZONES: { x: number; l: number; zones: { role: Role; y: number; h: number }[] }[] = [
-  { x: 80, l: 222, zones: [{ role: 'lead', y: 385, h: 200 }] },
-  { x: 302, l: 208, zones: [{ role: 'frontend', y: 235, h: 220 }, { role: 'backend', y: 500, h: 210 }] },
-  { x: 510, l: 178, zones: [{ role: 'testeur', y: 410, h: 205 }] },
+  { x: 80, l: 205, zones: [{ role: 'lead', y: 385, h: 200 }] },
+  { x: 285, l: 225, zones: [{ role: 'frontend', y: 235, h: 220 }, { role: 'backend', y: 478, h: 232 }] },
+  { x: 510, l: 178, zones: [{ role: 'testeur', y: 382, h: 233 }] },
   { x: 688, l: 312, zones: [{ role: 'reviewer', y: 420, h: 195 }] },
 ]
 /**

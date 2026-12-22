@@ -9,7 +9,7 @@ import {
 } from './discussion'
 import type { Sujet } from './discussion'
 import {
-  ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  NOMS_ROLES, ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
 } from './etat'
 import type { LigneAgent } from './etat'
 import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
@@ -21,6 +21,7 @@ import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, l
 import type { Reglages } from './sources'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller, panneau } from './verre'
+import { lueur, vivant } from './vivant'
 import { dorure, wagonnet } from './voies'
 
 const PANNEAU = 'village'
@@ -54,7 +55,7 @@ const lireImages = async ($: EngineInterface, noms: readonly string[], suffixe =
 /** Les personnages, puis la vallée de la saison, lue la première fois qu'on la montre. */
 async function chargerImages($: EngineInterface, saison: Saison) {
   const communes = (images ??= lireImages($, IMAGES))
-  const vallee = (decors[saison] ??= lireImages($, ['vallee', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
+  const vallee = (decors[saison] ??= lireImages($, ['vallee', 'portes', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
   return { ...(await communes), ...(await vallee) }
 }
 
@@ -670,6 +671,7 @@ export const register: Register = on => {
     const montee = t.demo === undefined ? reelle : { role: 'backend' as const, niveau: niveauDe(p.agents.backend.xp), quand: t.demo + 11 * TRONCON }
     const depuis = donnees.maintenant - (montee.quand ?? 0)
     const calques = [
+      { source: vivant(), alt: 'Lave, feux et lumières' },
       { source: ambiance(saison, vue), alt: SAISON[saison].nom },
       { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
       ...t.enCours.slice(0, 6).map(x => ({
@@ -695,13 +697,19 @@ export const register: Register = on => {
     const carte = (
       <Box position="relative" alignSelf="flex-start">
         {dessin}
+        {/* Sous les zones cliquables : la lueur ne prend pas le clic. Elle s'allume avec la zone du même groupe, sans repasser par le mod. */}
+        {NOMS_ROLES.map(role => (
+          <Box position="absolute" top={0} left={0} right={0} display="none" hover={{ scope: `lieu-${role}`, display: 'flex' }}>
+            <Svg source={cadrer(lueur(role), vue)} alt=" " />
+          </Box>
+        ))}
         <Box position="absolute" top={0} left={0} right={0} bottom={0} gap={0}>
           {colonnes(vue).map((c, i) => (
             <Box flexDirection="column" flexShrink={0} width={`${c.largeur}%`} height="100%" gap={0}>
               {c.zones.flatMap(z => [
                 <Box flexShrink={0} height={`${z.vide}%`} />,
                 <Button key={`zone-${z.role}-${i}`} plain label={`Ouvrir ${ROLES[z.role].nom}`} onPress={() => gestes.ouvrir(fenetreDe(z.role))}>
-                  <Box key={`survol-${z.role}-${i}`} hover={{ backgroundColor: '#8fc2ff33' }}>
+                  <Box key={`survol-${z.role}-${i}`} hover={{ scope: `lieu-${z.role}` }}>
                     <Svg source={zone(c.largeur, z.haut, vue)} alt={ROLES[z.role].nom} />
                   </Box>
                 </Button>,
