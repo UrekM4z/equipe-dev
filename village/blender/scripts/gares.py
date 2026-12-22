@@ -9,9 +9,9 @@ def _g(bat, du, dv, d):                 # direction (u, v) à l'écran, d = dist
     return dict(bat=bat, uv=(du, dv), d=d, x=x * d, y=y * d, ang=math.atan2(y, x))
 GARES = {
     'chateau': _g('chateau', 1, -1, 4.35),
-    'forge_e': _g('forge', -1, -1, 4.3), 'forge_s': _g('forge', 1, -1, 4.3),
-    'arbre_e': _g('arbre', -.78, -.62, 3.5), 'arbre_s': _g('arbre', .78, -.62, 3.5),
-    'arene_e': _g('arene', -.8, -.6, 5.1), 'arene_s': _g('arene', .8, -.6, 5.1),
+    'forge_e': _g('forge', -.61, -.79, 4.7), 'forge_s': _g('forge', .61, -.79, 4.7),
+    'arbre_e': _g('arbre', -.93, -.37, 3.5), 'arbre_s': _g('arbre', .93, -.37, 3.5),
+    'arene_e': _g('arene', -.95, -.31, 5.1), 'arene_f': _g('arene', 0, -1, 5.1), 'arene_s': _g('arene', .88, -.47, 5.1),
     'marche_e': _g('marche', -1, 0, 4.6), 'marche_s': _g('marche', 1, 0, 4.6),
 }
 # Certains bâtiments sont un peu plus grands que les autres.
@@ -36,7 +36,7 @@ def entree(nom, cadre, porte, style='bois', lueur=None):
     """Cadre en pierre, fond noir et porte fermée (objet nommé porte_<nom>, masqué dans l'image « ouverte »)."""
     P, ang = repere(nom); r = LARG / 2
     lib.mat('vide_' + nom, '#0a0a10', rough=1, emit=lueur, strength=.35) if lueur else lib.mat('vide_' + nom, '#0a0a10', rough=1)
-    arche(nom, -.35, .1, r, HAUT, 'vide_' + nom)
+    arche(nom, -.24, .1, r, HAUT, 'vide_' + nom)            # juste devant le mur, derrière la porte
     for b in (-1, 1):                    # pieds-droits
         for k in range(3): lib.box(P(-.05, b * (r + .22), .05 + HAUT / 3 * (k + .5)), (.8 - .06 * (k % 2), .5, HAUT / 3 - .03), cadre, .05, rot=(0, 0, ang))
     for i in range(9):                   # voussoirs

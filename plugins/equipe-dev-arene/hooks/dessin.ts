@@ -14,13 +14,16 @@ export const ECHELLE = 0.66
 export const TAILLE = 48
 
 type Place = { x: number; y: number; px: number; py: number }
-/** Position du bâtiment, pieds du personnage (`px`, `py`), puis étiquette dessous : milieu et bord haut, sans dépasser `min` à gauche ni `max` à droite. Celle du Forgeron finit à gauche de la forge (`droite`, `bas`), pour laisser voir les rails. */
-export const PLACES: Record<Role, Place & ({ ex: number; ey: number; min?: number; max?: number } | { droite: number; bas: number })> = {
-  lead: { x: 196, y: 472, px: 136, py: 505, ex: 184, ey: 516, max: 240 },
-  frontend: { x: 434, y: 342, px: 503, py: 348, droite: 386, bas: 334 },
-  backend: { x: 385, y: 603, px: 313, py: 568, ex: 385, ey: 641 },
-  testeur: { x: 581, y: 469, px: 592, py: 536, ex: 592, ey: 547, max: 736 },
-  reviewer: { x: 810, y: 477, px: 784, py: 534, ex: 850, ey: 545, min: 744 },
+/**
+ * Position du bâtiment, pieds du personnage (`px`, `py`), puis étiquette : dessous (`ex` au milieu, `ey` en haut), dessus (`ex`, `bas`) ou à gauche (`droite`, `bas`).
+ * L'étiquette laisse voir les rails : celle du Forgeron est à gauche de la forge, celle de l'Aventurier au-dessus de l'arène.
+ */
+export const PLACES: Record<Role, Place & ({ ex: number; ey: number } | { ex: number; bas: number } | { droite: number; bas: number })> = {
+  lead: { x: 139, y: 457, px: 79, py: 490, ex: 100, ey: 518 },
+  frontend: { x: 455, y: 370, px: 455, py: 428, droite: 392, bas: 358 },
+  backend: { x: 494, y: 556, px: 494, py: 586, ex: 494, ey: 598 },
+  testeur: { x: 664, y: 405, px: 692, py: 456, ex: 690, bas: 308 },
+  reviewer: { x: 822, y: 422, px: 795, py: 479, ex: 850, ey: 490 },
 }
 
 /** Ce qu'on voit de la vallée (`x`, `y`, `l`, `h`, dans le repère des positions) et sa largeur à l'écran en pixels. */
@@ -111,7 +114,7 @@ function etiquette(l: LigneAgent, k: number, compact: boolean, xp: number): stri
   const gauche = 9 * k + (r ? 2 * r + 9 * k : 0)
   const w = gauche + Math.max(...lignes.map(i => large(i.s, t) + (i.barre ? 74 * k : 0))) + 10 * k
   const h = lignes.length * t * 1.35 + 11 * k
-  const x = Math.min(Math.max('ex' in place ? Math.max(place.min ?? 6, Math.min(place.ex - w / 2, (place.max ?? 1074) - w)) : place.droite - w, 6), 1074 - w)
+  const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
   const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
   return (
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${titre.couleur ? VERRE.replace('"#fff" stroke-opacity=".3"', `"${titre.couleur}" stroke-width="1.6"`) : VERRE}/>` +
@@ -178,10 +181,10 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
 
 /** Zones cliquables, une par personnage (bâtiment et étiquette), rangées en colonnes : de `x` à `x + l`, puis de `y` à `y + h`. */
 const ZONES: { x: number; l: number; zones: { role: Role; y: number; h: number }[] }[] = [
-  { x: 80, l: 205, zones: [{ role: 'lead', y: 385, h: 200 }] },
-  { x: 285, l: 225, zones: [{ role: 'frontend', y: 235, h: 220 }, { role: 'backend', y: 478, h: 232 }] },
-  { x: 510, l: 178, zones: [{ role: 'testeur', y: 382, h: 233 }] },
-  { x: 688, l: 312, zones: [{ role: 'reviewer', y: 420, h: 195 }] },
+  { x: 20, l: 240, zones: [{ role: 'lead', y: 365, h: 205 }] },
+  { x: 260, l: 310, zones: [{ role: 'frontend', y: 280, h: 148 }, { role: 'backend', y: 428, h: 240 }] },
+  { x: 570, l: 185, zones: [{ role: 'testeur', y: 250, h: 215 }] },
+  { x: 755, l: 245, zones: [{ role: 'reviewer', y: 365, h: 195 }] },
 ]
 /**
  * Les mêmes en pourcentages de la vue, dans l'ordre où on les pose : `vide` puis `haut`. L'app n'accepte que des pourcentages entiers.

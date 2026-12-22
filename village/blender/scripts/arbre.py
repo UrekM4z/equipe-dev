@@ -52,6 +52,6 @@ for (x,y,s) in [(.9,-3.4,1.2),(1.7,-4.0,.9),(3.6,-.9,1.1),(3.4,2.6,1.1),(-3.2,2.
     cyl((x,y,.0),.1*s,.5*s,'mush',8,0); cone((x,y,.42*s),.42*s,.34*s,'glow' if s>.95 else 'fol4',10)
 for (x,y) in [(2.05,-3.45),(3.45,-1.9),(-3.9,1.2)]:
     cone((x,y,.0),.28,1.2,'glow',5); cone((x+.35,y+.1,.0),.2,.75,'glow',5)
-for (x,y) in [(4.6,1.6),(-2.8,4.4)]: pine(x,y)
+for (x,y) in [(2.8,4.6),(-2.8,4.4)]: pine(x,y)
 bpy.ops.object.light_add(type='POINT',location=(1.6,-1.9,3.2)); l=bpy.context.object; l.data.energy=70; l.data.color=(.8,.6,1)
 render(sys.argv[-1],'arbre',target_z=3.0,ortho=16)

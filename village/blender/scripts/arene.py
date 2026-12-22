@@ -6,7 +6,7 @@ mat('wall','#cdbf9f'); mat('wall2','#a8977a'); mat('vert','#2fa66a'); mat('ombre
 plateau(path=True)
 N=32; R=4.0; FOND=3*math.pi/4                      # FOND : la direction opposée à la caméra
 def haut(a): return 3.15+1.5*max(0,math.cos(a-FOND))**1.0
-ENTREES=[gares.GARES[n]['ang'] for n in ('arene_e','arene_s')]
+ENTREES=[gares.GARES[n]['ang'] for n in ('arene_e','arene_f','arene_s')]
 ecart=lambda a,b: abs((a-b+math.pi)%(2*math.pi)-math.pi)
 for i in range(N):
     a=2*math.pi*i/N; x,y=math.cos(a),math.sin(a); h=haut(a)
@@ -35,7 +35,7 @@ for (x,y,z,e) in [(.5,-.1,2.6,55)]+[(f[0],f[1],f[2]+.8,16) for f in FEUX[1:]]:
     bpy.ops.object.light_add(type='POINT',location=(x,y,z)); l=bpy.context.object; l.data.energy=e; l.data.color=(1,.5,.18)
 for (x,y) in [(-1.2,.9),(-.5,1.5)]:               # mannequins d'entraînement
     cyl((x,y,1.4),.08,.9,'wood',8,0); box((x,y,2.05),(.6,.12,.12),'wood',.02); sphere((x,y,2.35),.2,'wood2',2)
-for nom in ('arene_e','arene_s'):
+for nom in ('arene_e','arene_f','arene_s'):
     P,ang=gares.repere(nom)
     box(P(-.75,0,1.75),(1.2,3.6,3.5),'wall',.05,rot=(0,0,ang)); box(P(-.75,0,3.55),(1.4,3.8,.2),'wall2',.03,rot=(0,0,ang))
     for b in (-1.55,-.5,.5,1.55): box(P(-.35,b,3.85),(.4,.5,.42),'wall',.03,rot=(0,0,ang))

@@ -32,9 +32,9 @@ for b in (-1.55,1.55): box(Q(2.95,b,.75),(.6,.5,1.35),'basalte',.05,rot=(0,0,D))
 # la coulée puis le bassin
 box(Q(3.35,0,.34),(1.1,1.1,.12),'lave',0,rot=(0,0,D))
 for b in (-.7,.7): box(Q(3.5,b,.34),(1.0,.24,.5),'basalte2',.04,rot=(0,0,D))
-cyl(Q(4.75,0,.02),1.35,.36,'basalte2',14,.05); cyl(Q(4.75,0,.3),1.08,.12,'lave',14,0)
+cyl(Q(4.75,0,.02),1.15,.36,'basalte2',14,.05); cyl(Q(4.75,0,.3),.9,.12,'lave',14,0)
 for i in range(10):
-    a=2*math.pi*i/10+.3; p=Q(4.75,0,0); box((p[0]+1.25*math.cos(a),p[1]+1.25*math.sin(a),.4),(.34,.5,.26),'basalte',.05,rot=(0,0,a))
+    a=2*math.pi*i/10+.3; p=Q(4.75,0,0); box((p[0]+1.05*math.cos(a),p[1]+1.05*math.sin(a),.4),(.3,.42,.26),'basalte',.05,rot=(0,0,a))
 for (q,e) in [(Q(4.3,0,1.6),150),(Q(3.2,0,1.6),110)]:
     bpy.ops.object.light_add(type='POINT',location=q); l=bpy.context.object; l.data.energy=e; l.data.color=(1,.42,.1)
 # les deux galeries de rails, toit d'ardoise

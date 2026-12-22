@@ -3,7 +3,7 @@
 CAL = os.path.join(OUT, 'calques'); os.makedirs(CAL, exist_ok=True)
 portes = [o for o in bpy.data.objects if o.name.startswith('porte_')]; ouvertes = [o for o in bpy.data.objects if o.name.startswith('ouverte_')]
 nom_de = lambda o: o.name.split('.')[0].split('_', 1)[1]
-SEUL = os.environ.get('SEUL', '')           # ne refaire qu'un bâtiment
+SEUL = tuple(os.environ.get('SEUL', '').split(','))           # ne refaire que ces bâtiments
 gares_ici = sorted({nom_de(o) for o in portes if nom_de(o).startswith(SEUL)}); RY = sc.render.resolution_y; k = RES / W
 def cadre_px(objs, marge):              # rectangle en pixels du rendu qui contient ces objets
     pts = [ecran(o.matrix_world @ Vector(c)) for o in objs for c in o.bound_box]
@@ -41,7 +41,7 @@ if os.environ.get('MASQUES') == '1':
     plat = Vector((fwd.x, fwd.y, 0)).normalized()
     for g in gares_ici:
         if g.startswith('marche'): continue
-        (u, v), bat = (quai(g, -.2), 'bat_' + gares.GARES[g]['bat']) if g != 'grotte' else ((PORTE[0] - FACE[0] * .1, PORTE[1] - FACE[1] * .1), 'grotte')
+        (u, v), bat = (quai(g, 0), 'bat_' + gares.GARES[g]['bat']) if g != 'grotte' else ((PORTE[0] - FACE[0] * .1, PORTE[1] - FACE[1] * .1), 'grotte')
         isoler(bat); P0 = monde(u, v, hauteur(u, v)); x, y = ecran(P0)
         def cache(px, py):
             r, d = tirer(px, py); o = rayon(px, py)

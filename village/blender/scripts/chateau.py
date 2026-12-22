@@ -65,7 +65,7 @@ for (x,y) in [(S,S),(-S,S),(S,-S),(-S,-S)]:
 import lib, gares
 lib.M.update(M); gares.mats_portes()
 _P,_a=gares.repere('chateau')
-lib.box(_P(-.95,0,1.85),(1.7,3.7,3.7),'stone',.06,rot=(0,0,_a)); lib.box(_P(-.95,0,3.75),(1.9,3.9,.22),'stone2',.04,rot=(0,0,_a))
+lib.box(_P(-1.02,0,1.85),(1.7,3.7,3.7),'stone',.06,rot=(0,0,_a)); lib.box(_P(-.95,0,3.75),(1.9,3.9,.22),'stone2',.04,rot=(0,0,_a))
 for _b in (-1.6,-.8,0,.8,1.6): lib.box(_P(-.3,_b,4.05),(.36,.44,.42),'stone',.03,rot=(0,0,_a))
 gares.entree('chateau','stone2','planche')
 for _b in (-1.75,1.75): lib.box(_P(.0,_b,2.75),(.05,.4,1.0),'banner',0,rot=(0,0,_a)); lib.box(_P(.03,_b,2.5),(.05,.18,.18),'gold',0,rot=(0,0,_a))

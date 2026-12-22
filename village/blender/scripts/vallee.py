@@ -24,7 +24,8 @@ def monde(u, v, z=0.0):               # u = droite écran, v = vers le fond
     return Vector(((u - v) / math.sqrt(2), (u + v) / math.sqrt(2), z))
 
 # --- Disposition (u, v) : parcours de gauche à droite ---
-BAT = {'chateau': (-21, -3.5), 'forge': (-6.5, 11.5), 'arbre': (-9.5, -18.5), 'arene': (2.5, -3.0), 'marche': (16.5, -4.0)}
+# Placés pour que chaque voie n'ait qu'une seule grande courbe (rayon d'au moins 4 unités), sans zigzag.
+BAT = {'chateau': (-24.5, -1.7), 'forge': (-5.2, 8.3), 'arbre': (-2.8, -13.2), 'arene': (7.6, 4.3), 'marche': (17.2, 2.2)}
 PORTE = (25.0, 4.5)                 # bouche de la grotte « Livré »
 _rg = math.radians(float(os.environ.get('GROTTE_ROT', 12)))
 FACE = ((math.sin(_rg) - math.cos(_rg)) / math.sqrt(2), (-math.sin(_rg) - math.cos(_rg)) / math.sqrt(2))   # direction (u, v) vers laquelle regarde l'entrée
@@ -137,18 +138,18 @@ def ech(bat): return ECH * gares.TAILLES.get(bat, 1)
 def quai(nom, a):                      # point de la voie à la distance a devant la porte (a < 0 : à l'intérieur)
     g = gares.GARES[nom]; (u, v), (du, dv) = BAT[g['bat']], g['uv']; d = g['d'] * ech(g['bat']) + a
     return (u + du * d, v + dv * d)
-def sortie(nom): return [quai(nom, -1.0), quai(nom, 0), quai(nom, 1.3)]
-def arrivee(nom): return sortie(nom)[::-1]
-# Chaque voie sort droit d'une porte et entre droit dans la suivante, toujours du côté visible.
-ROUTES = {
-    'c-f': sortie('chateau') + [(-14.6, -5.9), (-12.6, -1.2), (-11.2, 4.2)] + arrivee('forge_e'),
-    'c-a': sortie('chateau') + [(-16.0, -11.0), (-16.6, -15.6), (-15.4, -19.4)] + arrivee('arbre_e'),
-    'f-r': sortie('forge_s') + [(-1.9, 4.6), (-3.6, .8), (-5.2, -2.6), (-4.6, -5.4)] + arrivee('arene_e'),
-    'a-r': sortie('arbre_s') + [(-3.9, -19.2), (-4.0, -14.6), (-5.4, -10.4), (-4.9, -7.0)] + arrivee('arene_e'),
-    'r-m': sortie('arene_s') + [(10.0, -4.7), quai('marche_e', 1.0), quai('marche_e', 0), BAT['marche']],
-    'm-d': [BAT['marche'], quai('marche_s', 0), quai('marche_s', 1.2), (22.6, -1.6), (PORTE[0] + FACE[0] * 3.0, PORTE[1] + FACE[1] * 3.0), (PORTE[0] + FACE[0] * .3, PORTE[1] + FACE[1] * .3)],
-}
-PORTES = {'c-f': ('chateau', 'forge_e'), 'c-a': ('chateau', 'arbre_e'), 'f-r': ('forge_s', 'arene_e'), 'a-r': ('arbre_s', 'arene_e'), 'r-m': ('arene_s', 'marche_e'), 'm-d': ('marche_s', 'grotte')}
+def cap(nom): return gares.GARES[nom]['uv'] if nom != 'grotte' else FACE
+def relier(a, b):                      # une seule courbe : tout droit hors de la porte a, tout droit vers la porte b
+    P, Q = quai(a, .4), quai(b, .4) if b != 'grotte' else (PORTE[0] + FACE[0] * 1.6, PORTE[1] + FACE[1] * 1.6)
+    (c0, s0), (c1, s1) = cap(a), cap(b); dx, dy = Q[0] - P[0], Q[1] - P[1]; det = c1 * s0 - c0 * s1
+    s, t = (c1 * dy - s1 * dx) / det, (c0 * dy - s0 * dx) / det                          # les deux droites se croisent en X = P + s.cap(a) = Q + t.cap(b)
+    assert s > 0 and t > 0, (a, b, s, t); X = (P[0] + c0 * s, P[1] + s0 * s)
+    arc = [tuple((1 - k) ** 2 * P[j] + 2 * k * (1 - k) * X[j] + k * k * Q[j] for j in (0, 1)) for k in [i / 12 for i in range(13)]]
+    fin = [quai(b, 0), quai(b, -1.0)] if b != 'grotte' else [(PORTE[0] + FACE[0] * .3, PORTE[1] + FACE[1] * .3)]
+    return [quai(a, -1.0), quai(a, 0)] + arc + fin
+PORTES = {'c-f': ('chateau', 'forge_e'), 'c-a': ('chateau', 'arbre_e'), 'f-r': ('forge_s', 'arene_e'), 'a-r': ('arbre_s', 'arene_f'), 'r-m': ('arene_s', 'marche_e'), 'm-d': ('marche_s', 'grotte')}
+ROUTES = {k: relier(*v) for k, v in PORTES.items()}
+ROUTES['r-m'] = ROUTES['r-m'][:-1] + [BAT['marche']]; ROUTES['m-d'] = [BAT['marche']] + ROUTES['m-d'][1:]     # le marché se traverse à découvert
 def lisse(pts, n=16):                  # Catmull-Rom en (u, v), puis chaque point posé sur le sol
     P = [pts[0]] + list(pts) + [pts[-1]]; res = []
     for i in range(1, len(P) - 2):
@@ -348,7 +349,7 @@ def effets():                          # ce que le village anime : lave, feux, l
     D = -math.pi / 4; Q = lambda a, b, z: (a * math.cos(D) - b * math.sin(D), a * math.sin(D) + b * math.cos(D), z)
     c = Q(4.75, 0, .42); tour = lambda n: [2 * math.pi * i / n for i in range(n)]
     h = lambda a: 3.15 + 1.5 * max(0, math.cos(a - 3 * math.pi / 4)) + .95; F = 3 * math.pi / 4
-    return {'bassin': [local('forge', c[0] + 1.08 * math.cos(t), c[1] + 1.08 * math.sin(t), .43) for t in tour(18)],
+    return {'bassin': [local('forge', c[0] + .9 * math.cos(t), c[1] + .9 * math.sin(t), .43) for t in tour(18)],
             'coulee': [local('forge', *Q(a, b, .41)) for a, b in ((2.95, -.55), (3.9, -.55), (3.9, .55), (2.95, .55))],
             'four': [local('forge', *Q(2.99, b, z)) for b, z in [(-1.28, .35), (1.28, .35)] + [(1.28 * math.cos(math.pi * i / 12), 1.4 + 1.28 * math.sin(math.pi * i / 12)) for i in range(13)]],
             'cheminee': local('forge', -.3, .3, 7.7),
