@@ -37,10 +37,13 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
   const agents: { id: string; type: string; description: string; status: string }[] = []
   const ouverts: string[] = []
   const places: unknown[] = []
+  const lus: string[] = []
+  const verrou = { ferme: false }
   const horloge = mock.clock(on)
   mock.env(on, { USERPROFILE: '/maison' })
   const tous: Record<string, string> = { '/maison/.claude/arene/projets/moi_village/tickets.json': FILE, ...fichiers }
   on('fs.read', (_, e) => {
+    lus.push(chemin(e.path).split('/').pop() ?? '')
     if (chemin(e.path).endsWith('.webp')) return { value: { base64: 'AAAA' } }
     const contenu = tous[chemin(e.path)]
     if (contenu === undefined) throw new Error('ENOENT')
@@ -64,7 +67,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
   on('store.get', (_, e) => ({ value: garde[e.key], ...(e.isVersioned ? { version: versions[e.key] ?? 0 } : {}) }) as never)
   on('store.set', (_, e) => {
     const version = versions[e.key] ?? 0
-    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } } as never
+    if (verrou.ferme || (e.ifVersion !== undefined && e.ifVersion !== version)) return { value: { isSet: false, version } } as never
     garde[e.key] = e.value
     versions[e.key] = version + 1
     return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } } as never
@@ -112,7 +115,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
     return { result: {} }
   })
-  return { agents, ouverts, places, tous, horloge, envois, garde, toasts }
+  return { agents, ouverts, places, lus, verrou, tous, horloge, envois, garde, toasts }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
 const ETAT = '/maison/.claude/arene/projets/moi_village'
@@ -915,4 +918,19 @@ test('/arene ouvre en plein écran, on peut réduire et agrandir, un agent ne pr
   await petit.press({ key: 'agrandir' })
   await petit.unmount()
   expect(m.places).toEqual(['full', undefined, 'full'])
+})
+
+test('chaque saison montre sa vallée, et une saison qui ne s’enregistre pas le dit', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  for (const [saison, fichier] of [['hiver', 'vallee_1_hiver.webp'], ['ete', 'vallee_1.webp'], ['printemps', 'vallee_1_printemps.webp'], ['automne', 'vallee_1_automne.webp']] as const) {
+    await $.command.run({ command: 'arene', args: `saison ${saison}` } as never)
+    const ui = await monter($, 140)
+    await ui.unmount()
+    expect(m.lus).toContain(fichier)
+  }
+  expect(m.places.every(p => p === 'full')).toBe(true)
+  m.verrou.ferme = true
+  const { text } = await $.command.run({ command: 'arene', args: 'saison hiver' } as never)
+  expect(text).toContain('Pas enregistré')
 })

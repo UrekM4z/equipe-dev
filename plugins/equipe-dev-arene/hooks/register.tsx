@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Sources, Village } from '../types'
+import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Village } from '../types'
 import { CLAIR } from './couleurs'
 import { TRANCHES, cadrer, colonnes, decor, estCompact, grossir, resume, vie, vuePanneau, vuePleine, zone } from './dessin'
 import {
@@ -38,15 +38,25 @@ const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROF
 const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
-const IMAGES = [...WAGONS, 'flou', 'vallee', ...TRANCHES, ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const IMAGES = [...WAGONS, 'flou', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
-const chargerImages = ($: EngineInterface) =>
-  (images ??= Promise.all(
-    IMAGES.map(async nom => {
-      const lu = await $.fs.read(`${$.plugin.root}/assets/${nom}.webp`, { as: 'bytes' }).catch(() => undefined)
-      return [nom, lu?.base64 ?? ''] as const
-    }),
-  ).then(paires => Object.fromEntries(paires)))
+const decors: Partial<Record<Saison, Promise<Record<string, string>>>> = {}
+/** Des images du mod. `suffixe` choisit la version d'une saison ; les clés restent les noms simples. */
+const lireImages = async ($: EngineInterface, noms: readonly string[], suffixe = ''): Promise<Record<string, string>> =>
+  Object.fromEntries(
+    await Promise.all(
+      noms.map(async nom => {
+        const lu = await $.fs.read(`${$.plugin.root}/assets/${nom}${suffixe}.webp`, { as: 'bytes' }).catch(() => undefined)
+        return [nom, lu?.base64 ?? ''] as const
+      }),
+    ),
+  )
+/** Les personnages, puis la vallée de la saison, lue la première fois qu'on la montre. */
+async function chargerImages($: EngineInterface, saison: Saison) {
+  const communes = (images ??= lireImages($, IMAGES))
+  const vallee = (decors[saison] ??= lireImages($, ['vallee', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
+  return { ...(await communes), ...(await vallee) }
+}
 
 /** Le village observe : une erreur ici ne doit jamais gêner l'équipe. */
 async function sansGener($: EngineInterface, travail: () => Promise<unknown>) {
@@ -365,6 +375,10 @@ async function recompenser($: EngineInterface, role: Role, fait: Fait) {
   for (const annonce of annonces) $.ui.toast(annonce)
 }
 
+/** Ce qui a raté, en clair : une commande qui échoue sans rien dire laisse croire que le mod est éteint. */
+const tenter = (travail: () => Promise<unknown>): Promise<string> =>
+  travail().then(() => '', erreur => `Pas enregistré : ${raison(erreur)}. Réessaie.`)
+
 /** Les gains des autres sessions de la machine. */
 async function releverProfil($: EngineInterface) {
   const lu = lireProfil(await $.store.get(CLE_PROFIL))
@@ -442,23 +456,26 @@ export const register: Register = on => {
     if (mot === 'saison') {
       const saison = lireSaison(cle)
       if (!saison) return { text: 'Saisons possibles : printemps, ete, automne, hiver, auto.' }
-      await changerProfil($, p => ({ profil: { ...p, saison } }))
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...p, saison } })))
+      if (rate) return { text: rate }
       text = saison === 'auto' ? 'La saison suit le calendrier.' : `Saison : ${SAISON[saison].nom}.`
     } else if (mot === 'profil') {
       const nom = couper(e.args.trim().slice(mot.length).trim(), 30)
       if (!nom) return { text: `Profil de cette machine : ${(await read($, profil)).nom}. Pour le changer : /arene profil <nom>.` }
-      await changerProfil($, p => ({ profil: { ...p, nom } }))
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...p, nom } })))
+      if (rate) return { text: rate }
       text = `Profil renommé : ${nom}.`
     } else if (mot === 'sync') {
       await sansGener($, () => relireSources($, true))
       text = 'Tickets et PR relus.'
     } else if (mot === 'reset') {
       if (cle !== 'oui') return { text: `Remettre à zéro les ${milliers(xpTotal(await read($, profil)))} XP, niveaux et badges de cette machine ? C’est définitif. Pour confirmer : /arene reset oui` }
-      await changerProfil($, p => ({ profil: { ...PROFIL_VIDE, nom: p.nom, saison: p.saison } }))
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...PROFIL_VIDE, nom: p.nom, saison: p.saison } })))
+      if (rate) return { text: rate }
       await update($, monte, () => ({}))
       text = 'XP, niveaux et badges remis à zéro.'
     }
-    await $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' })
+    await sansGener($, () => $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }))
     return { text }
   })
 
@@ -565,7 +582,7 @@ export const register: Register = on => {
     if (t.demo !== undefined) donnees.profil = profilDemo(donnees.profil)
     const p = donnees.profil
     const saison = saisonDe(donnees.maintenant, p.saison)
-    const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
+    const sprites = e.surface === 'terminal' ? undefined : await chargerImages($, saison)
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
     const plein = e.props.placement === 'full' && !compact

@@ -13,6 +13,7 @@ DX = 153                              # colonnes ajoutées à gauche du cadre 10
 ORTHO = 66.0 * W / 1080               # largeur vue (unités) -> 1080/66 ≈ 16.4 px par unité
 ECH = float(os.environ.get('ECH', .66))      # échelle des bâtiments, des rails et de la grotte face à la montagne
 SAPINS = float(os.environ.get('SAPINS', .72))   # échelle des sapins
+SAISON = os.environ.get('SAISON', 'ete')       # printemps, ete, automne ou hiver : arbres et sol
 CIBLE = (0.0, 6.0)                    # (u, v) visé par la caméra
 
 random.seed(7)
@@ -88,7 +89,8 @@ strates = rampe2(wv.outputs['Fac'], .2, '#4a443d', .8, '#ffffff')
 roche = N.new('ShaderNodeMix'); roche.data_type = 'RGBA'; roche.blend_type = 'MULTIPLY'; roche.inputs['Factor'].default_value = .3
 L.new(roche0.outputs['Color'], roche.inputs[6]); L.new(strates.outputs['Color'], roche.inputs[7])
 herbe_t = N.new('ShaderNodeTexNoise'); herbe_t.inputs['Scale'].default_value = .5
-herbe = rampe2(herbe_t.outputs['Fac'], .35, '#6f9452', .65, '#8aad63')
+HERBE = {'printemps': ('#6fa04c', '#93c062'), 'ete': ('#6f9452', '#8aad63'), 'automne': ('#7f8c4a', '#a59d56'), 'hiver': ('#74906a', '#93a985')}[SAISON]
+herbe = rampe2(herbe_t.outputs['Fac'], .35, HERBE[0], .65, HERBE[1])
 pente_f = rampe2(sep.outputs['Z'], .66, '#000000', .82, '#ffffff')                       # 0 = pente, 1 = plat
 m1 = N.new('ShaderNodeMix'); m1.data_type = 'RGBA'
 L.new(pente_f.outputs['Color'], m1.inputs['Factor']); L.new(roche.outputs[2], m1.inputs[6]); L.new(herbe.outputs['Color'], m1.inputs[7])
@@ -107,6 +109,21 @@ neige = N.new('ShaderNodeMath'); neige.operation = 'MAXIMUM'; L.new(nn.outputs[0
 m2 = N.new('ShaderNodeMix'); m2.data_type = 'RGBA'
 L.new(neige.outputs[0], m2.inputs['Factor']); L.new(m1.outputs[2], m2.inputs[6]); m2.inputs[7].default_value = (*lib.hx('#f3f6fb'), 1)
 L.new(m2.outputs[2], bsdf.inputs['Base Color'])
+if SAISON == 'hiver':                                                     # neige au sol : sur le tour de la vallée et en plaques autour des bâtiments
+    def enneige(u, v):
+        b = 5.5 * noise.noise(Vector((u * .17, v * .17, 3.0))) + 2.2 * noise.noise(Vector((u * .45, v * .45, 8.0)))   # bords irréguliers
+        r = math.hypot(u - CENTRE[0], v - CENTRE[1]) + b
+        d = min(math.hypot(u - x, v - y) for x, y in list(BAT.values()) + [PORTE]) + .8 * b
+        return max(sstep(RAYON - 9, RAYON - 2, r), .95 * (1 - sstep(3.2, 6.6, d)), .8 * sstep(.3, .5, noise.noise(Vector((u * .2, v * .2, 21.0)))))
+    att = me.color_attributes.new('neige_sol', 'FLOAT_COLOR', 'POINT')
+    for i, p in enumerate(verts):
+        u = (p.x + p.y) / math.sqrt(2); v = (p.y - p.x) / math.sqrt(2); k = enneige(u, v); att.data[i].color = (k, k, k, 1)
+    ca = N.new('ShaderNodeVertexColor'); ca.layer_name = 'neige_sol'
+    bs = N.new('ShaderNodeTexNoise'); bs.inputs['Scale'].default_value = .55; bs.inputs['Detail'].default_value = 4
+    so = N.new('ShaderNodeMath'); so.operation = 'MULTIPLY_ADD'; so.inputs[1].default_value = .9; L.new(bs.outputs['Fac'], so.inputs[0]); L.new(ca.outputs['Color'], so.inputs[2])
+    sf = N.new('ShaderNodeMapRange'); L.new(so.outputs['Value'], sf.inputs['Value']); sf.inputs['From Min'].default_value = .84; sf.inputs['From Max'].default_value = 1.0
+    m3 = N.new('ShaderNodeMix'); m3.data_type = 'RGBA'; L.new(sf.outputs['Result'], m3.inputs['Factor']); L.new(m2.outputs[2], m3.inputs[6]); m3.inputs[7].default_value = (*lib.hx('#eef3fa'), 1)
+    L.new(m3.outputs[2], bsdf.inputs['Base Color'])
 bump = N.new('ShaderNodeBump'); bt = N.new('ShaderNodeTexNoise'); bt.inputs['Scale'].default_value = 2.5; bt.inputs['Detail'].default_value = 8
 bump.inputs['Strength'].default_value = .08; L.new(bt.outputs['Fac'], bump.inputs['Height']); L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
 sol.data.materials.append(m)
@@ -160,12 +177,15 @@ def poser(nom, u, v):
     vide = bpy.data.objects.new('bat_' + nom, None); bpy.context.collection.objects.link(vide)
     for o in set(bpy.data.objects) - avant - {vide}:
         if o.parent is None: o.parent = vide
-    for o in list(vide.children):                                          # pas de neige
+    for o in list(vide.children) if SAISON != 'hiver' else []:             # la neige des bâtiments ne reste qu'en hiver
         mats = [m.material.name for m in o.material_slots if m.material]
         if mats and all(n.startswith('snow') for n in mats): bpy.data.objects.remove(o)
     vide.location = monde(u, v, hauteur(u, v) - .14 * ECH); vide.scale = (ECH,) * 3
     return vide
 for k, (u, v) in BAT.items(): poser(k, u, v)
+if SAISON == 'automne':                                                   # les sapins des bâtiments roussissent aussi
+    for x in bpy.data.materials:
+        if x.name.split('.')[0] == 'leaf' and x.node_tree: x.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*lib.hx('#d0701f'), 1)
 
 # --- Grotte « Livré » : entrée au bout du chemin, la masse rocheuse rentre dans le flanc de la montagne ---
 import grotte2
@@ -196,20 +216,47 @@ def pres_chemin(u, v, d):
     return False
 def pres_bat(u, v, d):
     return any((u - x) ** 2 + (v - y) ** 2 < d * d for x, y in list(BAT.values()) + [PORTE])
-def modele_sapin():
-    avant = set(bpy.data.objects)
-    lib.cyl((0, 0, -.1), .12, .45, 'wood', 6, 0)
-    for (r, h, zz) in [(.7, 1.0, .35), (.55, .9, .85), (.38, .8, 1.3)]: lib.cone((0, 0, zz), r, h, 'leaf', 7)
-    nouv = list(set(bpy.data.objects) - avant)
+rs = random.Random(31)                                                   # hasard à part : les arbres restent à la même place toute l'année
+def fondre(avant, nom):                                                  # les objets créés depuis `avant` en un seul, origine au pied du tronc
+    from mathutils import Matrix
+    nouv = [o for o in bpy.data.objects if o not in avant]
     bpy.ops.object.select_all(action='DESELECT')
     for o in nouv: o.select_set(True)
     bpy.context.view_layer.objects.active = nouv[0]; bpy.ops.object.join()
-    t = bpy.context.object; t.name = 'sapin_modele'
-    from mathutils import Matrix                                          # origine au pied du tronc, quel que soit l'objet actif
+    t = bpy.context.object; t.name = nom
     t.data.transform(Matrix.Translation(t.location)); t.location = (0, 0, -500); return t
-MODELE = modele_sapin()
+ETAGES = [(.7, 1.0, .35), (.55, .9, .85), (.38, .8, 1.3)]
+def modele_sapin(feuille='leaf', neige=False, fleurs=()):
+    avant = set(bpy.data.objects)
+    lib.cyl((0, 0, -.1), .12, .45, 'wood', 6, 0)
+    for (r, h, zz) in ETAGES:
+        lib.cone((0, 0, zz), r, h, feuille, 7)
+        if neige:                                                        # un chapeau sur le haut de chaque étage
+            q = .66 if zz < 1.2 else .8
+            lib.cone((0, 0, zz + h * (1 - q) + .05), r * q + .03, h * q, 'neige_arbre', 7)
+        for i in range(len(fleurs) and 9):
+            a = rs.uniform(0, 6.28); t = rs.uniform(.1, .7); d = r * (1 - t)
+            lib.sphere((d * math.cos(a), d * math.sin(a), zz + h * t), rs.uniform(.09, .14), fleurs[i % len(fleurs)], 1)
+    return fondre(avant, 'sapin_modele')
+def modele_rond(feuille, clair):                                         # arbre en fleurs, à couronne ronde
+    avant = set(bpy.data.objects)
+    lib.cyl((0, 0, -.1), .12, .9, 'wood', 6, 0)
+    for (x, y, z, r, c) in [(0, 0, 1.25, .62, feuille), (.38, .1, 1.05, .42, clair), (-.35, .2, 1.1, .44, feuille), (.02, -.38, 1.1, .42, clair), (.05, .05, 1.72, .4, clair)]:
+        lib.sphere((x, y, z), r, c, 1)
+    return fondre(avant, 'arbre_rond')
+if SAISON == 'hiver':
+    lib.mat('neige_arbre', '#f4f8fd', rough=.9); lib.mat('leaf_h', '#2c5f4a')
+    MODELES = [modele_sapin('leaf_h', neige=True)]
+elif SAISON == 'printemps':
+    lib.mat('leaf_p', '#4a8a4c'); lib.mat('fl1', '#ff9fc6'); lib.mat('fl2', '#ffe3ef'); lib.mat('fl3', '#ffd1e3')
+    MODELES = [modele_sapin('leaf_p', fleurs=('fl1', 'fl2')), modele_sapin('leaf_p', fleurs=('fl2', 'fl3')), modele_rond('fl1', 'fl3'), modele_sapin('leaf_p', fleurs=('fl1', 'fl3')), modele_rond('fl3', 'fl2')]
+elif SAISON == 'automne':
+    MODELES = []
+    for i, c in enumerate(('#c9521c', '#de7f24', '#e3a838', '#a63a1e', '#8a5a26', '#5f7a38')):
+        lib.mat('leaf_a%d' % i, c); MODELES.append(modele_sapin('leaf_a%d' % i))
+else: MODELES = [modele_sapin()]
 def sapin(u, v, s):
-    o = MODELE.copy(); bpy.context.collection.objects.link(o)
+    o = rs.choice(MODELES).copy(); bpy.context.collection.objects.link(o)
     o.location = monde(u, v, hauteur(u, v)); o.scale = (s, s, s * random.uniform(.95, 1.25)); o.rotation_euler[2] = random.uniform(0, 6.3)
 n = 0; essais = 0
 while n < 1900 and essais < 200000:      # forêts serrées sur le bas des pentes, le fond du village reste dégagé

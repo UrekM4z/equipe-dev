@@ -2,7 +2,7 @@
 
 Le panneau de Claude Code limite chaque dessin SVG à 131 072 caractères, images comprises (en base64).
 Le décor et les personnages sont donc réduits en WebP, dans plusieurs dessins superposés.
-La vallée vient de blender/rendus/vallee-large.jpg (1386 x 780 unités) : resserrée sur le village pour le panneau, en trois tranches nettes pour le plein écran.
+La vallée vient de blender/rendus/vallee-large.jpg (l'été) et vallee-large-<saison>.jpg, 1386 x 780 unités : resserrée sur le village pour le panneau, en trois tranches nettes pour le plein écran.
 """
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageEnhance, ImageFilter
 
 MAQUETTE = Path(__file__).resolve().parent.parent / "maquette"
-VALLEE = Path(__file__).resolve().parent.parent / "blender" / "rendus" / "vallee-large.jpg"
+RENDUS = Path(__file__).resolve().parent.parent / "blender" / "rendus"
 MAX_OCTETS = 95000  # au-delà, l'image en base64 dépasse la limite d'un dessin
 CASE = 84  # taille d'un personnage, 8 cases par animation
 
@@ -26,22 +26,29 @@ def preparer(source, cible, mode, taille, qualite):
     image.save(sortie / cible, quality=qualite, method=6)
 
 
-def vallee(gauche, droite, largeur):
+def vallee(gauche, droite, largeur, saison=""):
     """Une bande verticale de la vallée, de `gauche` à `droite` en unités du décor, réduite à `largeur` pixels."""
-    image = Image.open(VALLEE).convert("RGB")
+    image = Image.open(RENDUS / f"vallee-large{saison and '-' + saison}.jpg").convert("RGB")
     k = image.width / 1386
     return image.resize((largeur, round(largeur * 780 / (droite - gauche))), Image.LANCZOS, box=(gauche * k, 0, droite * k, image.height))
 
 
-def decor():
-    vallee(153, 1233, 1080).save(sortie / "vallee.webp", quality=62, method=6)
+def alleger(image, nom, qualite):
+    """Enregistre à la meilleure qualité qui tient dans un dessin."""
+    while True:
+        image.save(sortie / nom, quality=qualite, method=6)
+        if (sortie / nom).stat().st_size <= MAX_OCTETS or qualite < 20:
+            return
+        qualite -= 4
+
+
+def decor(saison=""):
+    fin_nom = f"{saison and '_' + saison}.webp"
+    alleger(vallee(153, 1233, 1080, saison), f"vallee{fin_nom}", 62)
     for i in range(3):
         fin = (i + 1) * 462 + (2 if i < 2 else 0)
-        tranche = vallee(i * 462, fin, round((fin - i * 462) * 2400 / 1386))
-        for qualite in range(82, 40, -4):
-            tranche.save(sortie / f"vallee_{i + 1}.webp", quality=qualite, method=6)
-            if (sortie / f"vallee_{i + 1}.webp").stat().st_size <= MAX_OCTETS:
-                break
+        tranche = vallee(i * 462, fin, round((fin - i * 462) * 2400 / 1386), saison)
+        alleger(tranche, f"vallee_{i + 1}{fin_nom}", 82)
 
 
 def flouter():
@@ -52,7 +59,8 @@ def flouter():
 
 
 flouter()
-decor()
+with ThreadPoolExecutor(4) as equipe:
+    list(equipe.map(decor, ("", "printemps", "automne", "hiver")))
 travaux = []
 for nom in ("chef", "forgeron", "sorcier", "aventurier", "marchand"):
     travaux.append((f"images/{nom}.png", f"{nom}.webp", "RGBA", (CASE, CASE), 75))

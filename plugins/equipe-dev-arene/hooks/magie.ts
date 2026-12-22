@@ -148,17 +148,21 @@ export function eclat(role: Role, niveau: number): string {
   )
 }
 
-/** La lumière de la saison et quelques particules. L'hiver est du givre qui scintille : pas de neige, choix de l'utilisateur. */
+/** La lumière de la saison et ses particules : pétales, lucioles, feuilles mortes, ou givre et flocons légers. Les arbres et le sol sont dans le décor. */
 export function ambiance(saison: Saison, vue: Vue): string {
   const hasard = suite({ printemps: 11, ete: 22, automne: 33, hiver: 44 }[saison])
-  const [teinte, force] = ({ printemps: ['#ffb7d5', 0.07], ete: ['#ffc23d', 0.1], automne: ['#e8641e', 0.15], hiver: ['#5ea9ff', 0.14] } as const)[saison]
+  const [teinte, force] = ({ printemps: ['#ffb7d5', 0.03], ete: ['#ffc23d', 0.1], automne: ['#e8641e', 0.05], hiver: ['#5ea9ff', 0.05] } as const)[saison]
   let s = `<rect x="-153" width="1386" height="780" fill="${teinte}" fill-opacity="${force}"/>`
   if (saison === 'hiver' || saison === 'ete') {
     const couleur = saison === 'hiver' ? '#e8f6ff' : '#fff0b0'
-    for (let j = 0; j < 44; j++) {
+    for (let j = 0; j < (saison === 'hiver' ? 18 : 44); j++) {
       const [x, y, r] = [hasard(-140, 1220), saison === 'hiver' ? hasard(200, 760) : hasard(260, 740), hasard(1.6, 3.4)]
       const forme = saison === 'hiver' ? `<path d="M0 ${n(-r * 2)}L${n(r * 0.45)} 0L0 ${n(r * 2)}L${n(-r * 0.45)} 0ZM${n(-r * 2)} 0L0 ${n(r * 0.45)}L${n(r * 2)} 0L0 ${n(-r * 0.45)}Z" fill="${couleur}"/>` : `<circle r="${n(r)}" fill="${couleur}"/>`
       s += `<g transform="translate(${n(x)} ${n(y)})"><g class="s" style="${temps(hasard(2.4, 5), hasard(0, 5))}">${forme}</g></g>`
+    }
+    for (let j = 0; saison === 'hiver' && j < 90; j++) {
+      const duree = hasard(14, 30)
+      s += `<g transform="translate(${n(hasard(-240, 1220))} -10)"><circle class="c" r="${n(hasard(0.9, 2.3))}" fill="#fff" fill-opacity=".85" style="--x:${n(hasard(-40, 110))}px;--y:810px;--r:0deg;${temps(duree, hasard(0, duree))}"/></g>`
     }
   } else {
     const couleurs = saison === 'printemps' ? ['#ffc4dd', '#ff9fc6', '#fff0f6'] : ['#e8641e', '#f2a33a', '#b8431a']
