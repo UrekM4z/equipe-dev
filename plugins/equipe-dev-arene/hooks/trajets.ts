@@ -1,6 +1,5 @@
 // Où en est chaque ticket, et les trajets de wagonnets que ça déclenche. Aucun accès au moteur : tout est testable directement.
 import type { Metier, Parcours, Passages, Role, Route, Ticket, Trafic, Trajet, Village } from '../types'
-import { ROLES } from './etat'
 
 export const TRAFIC_VIDE: Trafic = { parcours: {}, attente: [], enCours: [] }
 /** Durée d'un tronçon, en millisecondes. */
@@ -107,73 +106,27 @@ export function suiviDe(t: Trafic, tickets: readonly Ticket[]): string | undefin
 }
 const enVoyage = (t: Trafic, cle: string) => [...t.enCours, ...t.attente].some(x => x.cle === cle)
 
-/** Les voies dorées en permanence : le chemin déjà fait par le ticket suivi, sauf ce qu'un wagonnet est en train de parcourir. */
-export function voiesDorees(t: Trafic, cle: string | undefined): Route[] {
-  const p = cle ? t.parcours[cle] : undefined
-  if (!cle || !p) return []
+/** Le chemin déjà fait par un ticket, sauf ce que son wagonnet est en train de parcourir. */
+function faitesPar(t: Trafic, cle: string): Route[] {
+  const p = t.parcours[cle]
   const metiers = metiersDe(p)
   // Livré : les rails s'éteignent une fois le dernier wagonnet arrivé.
-  if (metiers.every(m => p.pos[m] === LIVRE) && !enVoyage(t, cle)) return []
-  const roulent = new Set([...t.enCours, ...t.attente].filter(x => x.cle === cle).flatMap(x => x.legs.map(l => l.route)))
-  return [...new Set(metiers.flatMap(m => CHEMIN[m].slice(0, p.pos[m])))].filter(r => !roulent.has(r))
+  if (!p || (metiers.every(m => p.pos[m] === LIVRE) && !enVoyage(t, cle))) return []
+  const roulent = roulentPour(t, cle)
+  return metiers.flatMap(m => CHEMIN[m].slice(0, p.pos[m])).filter(r => !roulent.includes(r))
 }
+const roulentPour = (t: Trafic, cle: string) => [...t.enCours, ...t.attente].filter(x => x.cle === cle).flatMap(x => x.legs.map(l => l.route))
 
-/** Ce qui reste à parcourir, en pointillés. Un tronçon en cours de trajet y reste : le wagonnet le dore (ou le rougit) en passant. */
-export function voiesRestantes(t: Trafic, cle: string | undefined): Route[] {
-  const p = cle ? t.parcours[cle] : undefined
-  if (!cle || !p) return []
-  const faites = voiesDorees(t, cle)
-  const roulent = [...t.enCours, ...t.attente].filter(x => x.cle === cle).flatMap(x => x.legs.map(l => l.route))
-  return [...new Set([...metiersDe(p).flatMap(m => CHEMIN[m].slice(p.pos[m])), ...roulent])].filter(r => !faites.includes(r))
-}
-
-export type Gare = { emoji: string; nom: string; detail: string; couleur: string; etat: 'fait' | 'ici' | 'refaire' | 'avenir'; faites: number; total: number }
-/** Le statut d'un ticket : ses cinq gares, les quatre voies entre elles, et où il est. */
-export type Statut = {
-  gares: Gare[]
-  voies: ('fait' | 'aller' | 'retour' | 'avenir')[]
-  ou: string
-  retour: boolean
-  renvois: number
-  /** L'image du wagonnet en route. */
-  wagon?: string
-}
-const ATTENTES: Record<string, string> = { suspendu: 'suspendu', 'a-valider': 'plan à valider', attente: 'dans la file' }
-
-export function statut(t: Trafic, v: Village, ticket: Ticket): Statut {
-  const p = t.parcours[ticket.cle]
-  const metiers = metiersDe(p)
-  // Deux parties : le ticket avance au rythme de la plus en retard.
-  const ici = metiers.length ? Math.min(...metiers.map(m => p?.pos[m] ?? 0)) : 0
-  const roule = t.enCours.find(x => x.cle === ticket.cle && (p?.pos[x.metier] ?? 0) === ici) ?? t.enCours.find(x => x.cle === ticket.cle)
-  const retour = roule?.legs[0]?.retour === true
-  const renvois = p?.renvois ?? 0
-  const { back, front } = p?.pos ?? {}
-  const noms: { emoji: string; nom: string; roles: Role[]; couleur: string }[] = [
-    { emoji: '🏰', nom: 'Plan', roles: ['lead'], couleur: ROLES.lead.couleur },
-    { emoji: front !== undefined && back === undefined ? '🔥' : '🌳', nom: 'Réalisation', roles: ['backend', 'frontend'], couleur: ROLES[front !== undefined && back === undefined ? 'frontend' : 'backend'].couleur },
-    { emoji: '🏟️', nom: 'Tests', roles: ['testeur'], couleur: ROLES.testeur.couleur },
-    { emoji: '🏪', nom: 'Review', roles: ['reviewer'], couleur: ROLES.reviewer.couleur },
-    { emoji: '✅', nom: 'Livré', roles: [], couleur: '#34d399' },
-  ]
-  const gares = noms.map(({ roles, ...g }, i): Gare => {
-    const taches = Object.values(v.actifs).filter(a => a.cle === ticket.cle && roles.includes(a.role)).flatMap(a => a.taches)
-    const present = Object.values(v.actifs).some(a => a.cle === ticket.cle && roles.includes(a.role))
-    const compte = { faites: taches.filter(x => x.etat === 'faite').length, total: taches.length }
-    if (i < ici || (i === LIVRE && ici === LIVRE && !roule)) return { ...g, ...compte, etat: 'fait', detail: 'fait' }
-    if (i > ici) {
-      const refaire = renvois > 0 && ici === 1 && i === 2
-      return { ...g, ...compte, etat: refaire ? 'refaire' : 'avenir', detail: refaire ? 'à refaire' : 'à venir' }
-    }
-    const detail = roule ? 'en route' : present ? (compte.total ? `en cours · ${compte.faites}/${compte.total}` : 'en cours') : (ATTENTES[ticket.etat] ?? (i === 0 ? 'en cours' : 'en attente'))
-    return { ...g, ...compte, etat: 'ici', detail }
-  })
-  const rang = (route: Route) => (roule ? CHEMIN[roule.metier].indexOf(route) : -1)
-  const roulent = new Set(roule?.legs.map(l => rang(l.route)))
-  const voies = [0, 1, 2, 3].map(i => (roulent.has(i) ? (retour ? 'retour' as const : 'aller' as const) : i < ici ? 'fait' as const : 'avenir' as const))
-  const gare = gares[ici]
-  const ou = roule ? `🛤️ ${enRoute({ ...t, enCours: [roule] })[ticket.cle] ?? ''}` : gare ? `${gare.emoji} ${gare.nom} · ${gare.detail}` : ''
-  return { gares, voies, ou, retour, renvois, ...(roule ? { wagon: chargement(roule) } : {}) }
+/** Les lignes sur les rails, tous tickets confondus : là où ils sont passés, et là où ils doivent encore passer. */
+export function lignes(t: Trafic): { faites: Route[]; restantes: Route[] } {
+  const cles = Object.keys(t.parcours)
+  const faites = [...new Set(cles.flatMap(cle => faitesPar(t, cle)))]
+  // Un tronçon en cours de trajet reste en pointillés : le wagonnet le dore (ou le rougit) en passant.
+  const restantes = cles.flatMap(cle => [
+    ...metiersDe(t.parcours[cle]).flatMap(m => CHEMIN[m].slice(t.parcours[cle]?.pos[m])),
+    ...roulentPour(t, cle),
+  ])
+  return { faites, restantes: [...new Set(restantes)].filter(r => !faites.includes(r)) }
 }
 
 /** L'image du chargement : parchemins au départ du château, puis potions (Sorcier) ou armes (Forgeron). */

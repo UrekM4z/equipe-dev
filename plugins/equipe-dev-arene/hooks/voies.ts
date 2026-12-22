@@ -17,8 +17,8 @@ const VISIBLE: Partial<Record<Route, Point>> = { 'm-d': [0.2, 0.96], 'c-f': [0.2
 const K = 1080 / 66
 const COS = Math.cos((58 * Math.PI) / 180)
 const CASE = 84
-export const OR = '#ffc83d'
-export const ROUGE = '#ff5148'
+const OR = '#ffc83d'
+const ROUGE = '#ff5148'
 /** Ce qui passe devant les rails, puis devant les wagonnets : feuillage de l'arbre, arène, étals. */
 const DEVANT_RAILS = [[391, 535, 52, 50], [581, 450, 76, 58], [812, 452, 64, 46]] as const
 const FEUILLAGE = [391, 528, 45, 44] as const
@@ -61,7 +61,7 @@ const masque = (id: string, trous: readonly (readonly number[])[]) =>
   `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="780"><rect width="1080" height="780" fill="#fff"/>` +
   trous.map(([x, y, rx, ry]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="#000"/>`).join('') + '</mask>'
 
-/** Les rails du ticket suivi : dorés là où il est passé, en pointillés là où il doit encore passer. Rien à montrer : pas de dessin. */
+/** Les lignes sur les rails : pleines là où un ticket est passé, en pointillés là où il doit encore passer. Rien à montrer : pas de dessin. */
 export const dorure = (faites: readonly Route[], restantes: readonly Route[] = []) =>
   faites.length + restantes.length
     ? cadre(
@@ -101,11 +101,9 @@ export function wagonnet(t: Trajet, images: Record<string, string>, suivi: boole
       if (direction !== derniere) cases.push(`${quand}{transform:translateX(${-direction * CASE}px)}`)
       derniere = direction
     }
-    if (suivi || retour) {
-      const trait = Array.from({ length: 9 }, (_, j) => `${pct((i + j / 8) / total)}{stroke-dashoffset:${n(100.5 * (1 - adoucir(j / 8)))}}`)
-      regles += `@keyframes t${i}{0%{stroke-dashoffset:100.5}${trait.join('')}100%{stroke-dashoffset:0}}.t${i}{animation-name:t${i}}`
-      traces += rails(p, retour ? ROUGE : OR, `class="a t${i}" pathLength="100" stroke-dasharray="100 101" stroke-dashoffset="100.5"`)
-    }
+    const trait = Array.from({ length: 9 }, (_, j) => `${pct((i + j / 8) / total)}{stroke-dashoffset:${n(100.5 * (1 - adoucir(j / 8)))}}`)
+    regles += `@keyframes t${i}{0%{stroke-dashoffset:100.5}${trait.join('')}100%{stroke-dashoffset:0}}.t${i}{animation-name:t${i}}`
+    traces += rails(p, retour ? ROUGE : OR, `class="a t${i}" pathLength="100" stroke-dasharray="100 101" stroke-dashoffset="100.5"`)
   }
   cases.push(`100%{transform:translateX(${-derniere * CASE}px)}`)
   const duree = (total * TRONCON) / 1000

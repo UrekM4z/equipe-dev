@@ -26,7 +26,7 @@ export type Gestes = {
   demander: (f: Fenetre, faire: (consigne: string) => Demande) => Promise<unknown>
   confirmer: (d: Demande) => Promise<unknown>
   relire: () => Promise<unknown>
-  /** Dore le chemin de ce ticket ; sans clé, revient au choix automatique. */
+  /** Met ce ticket en avant (étoile, clé dorée) ; sans clé, revient au choix automatique. */
   suivre: (cle: string | undefined) => Promise<unknown>
   /** Lance l'exemple : deux tickets fictifs traversent le village. */
   exemple: () => Promise<unknown>

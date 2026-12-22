@@ -15,8 +15,7 @@ import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
-import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, voiesDorees, voiesRestantes, DEMO, avecDemo, estDemo } from './trajets'
-import { carteSuivi } from './schema'
+import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller } from './verre'
 import { dorure, wagonnet } from './voies'
 
@@ -554,7 +553,6 @@ export const register: Register = on => {
           <Box gap={1} flexWrap="wrap">
             {agents.map(l => <Button key={`voir-${l.role}`} onPress={() => gestes.ouvrir(fenetreDe(l.role))}>{ROLES[l.role].nom}</Button>)}
           </Box>
-          {carteSuivi(outils, v, t, 0)}
           {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12)}
         </Box>
       )
@@ -562,13 +560,10 @@ export const register: Register = on => {
 
     const { Box, Text, Svg } = $.ui.resolve(e)
     const { Button } = outils
-    // Même largeur que la carte de la vallée ; les marges et le bord du cadre prennent environ 48 pixels.
-    const large = Math.min(largeur, 1080)
-    const carteTicket = carteSuivi(outils, v, t, large - 48)
-    const sousCarte = carteTicket && <Box width={`${Math.round((large / largeur) * 100)}%`}>{carteTicket}</Box>
     const suivi = suiviDe(t, v.tickets)
+    const { faites, restantes } = lignes(t)
     const calques = [
-      { source: dorure(voiesDorees(t, suivi), voiesRestantes(t, suivi)), alt: `Chemin de ${suivi}` },
+      { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
       ...t.enCours.slice(0, 6).map(x => ({
         source: wagonnet(x, sprites ?? {}, x.cle === suivi || x.cle === DEMO, grossir(largeur)),
         alt: `Wagonnet ${x.cle}${x.legs[0]?.retour ? ', renvoyé' : ''}`,
@@ -619,10 +614,8 @@ export const register: Register = on => {
         </Box>
         {bandeau}
         {carte}
-        {!(compact && f) && sousCarte}
         {compact && !f && occupes > 0 && auTravail(outils, v)}
         {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12))}
-        {compact && f && sousCarte}
       </Box>
     )
   })

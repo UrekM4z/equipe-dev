@@ -7,10 +7,10 @@ import type { LigneAgent } from './etat'
 /** Limite du moteur pour un dessin SVG. */
 export const MAX_SVG = 131072
 
-/** Position du bâtiment, puis étiquette dessous : milieu et bord haut. */
-const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number }> = {
+/** Position du bâtiment, puis étiquette dessous : milieu et bord haut. Celle du Forgeron finit à gauche de la forge (`droite`, `bas`), pour laisser voir les rails. */
+const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number } | { x: number; y: number; droite: number; bas: number }> = {
   lead: { x: 196, y: 472, ex: 199, ey: 533 },
-  frontend: { x: 434, y: 342, ex: 405, ey: 374 },
+  frontend: { x: 434, y: 342, droite: 366, bas: 318 },
   backend: { x: 385, y: 603, ex: 389, ey: 663 },
   testeur: { x: 581, y: 469, ex: 581, ey: 527 },
   reviewer: { x: 810, y: 477, ex: 866, ey: 537 },
@@ -77,8 +77,8 @@ function etiquette(l: LigneAgent, k: number, compact: boolean): string {
   const gauche = 9 * k + (r ? 2 * r + 9 * k : 0)
   const w = gauche + Math.max(...lignes.map(i => large(i.s, t) + (i.barre ? 74 * k : 0))) + 10 * k
   const h = lignes.length * t * 1.35 + 11 * k
-  const x = Math.min(Math.max(place.ex - w / 2, 6), 1074 - w)
-  const y = Math.min(place.ey, 774 - h)
+  const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
+  const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
   return (
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${VERRE}/>` +
     (r ? anneau(x + 9 * k + r, y + h / 2, r, couleur, l) : '') +
