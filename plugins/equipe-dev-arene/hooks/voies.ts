@@ -1,7 +1,7 @@
 // Rails et wagonnets, d'après maquette/rails.py. Tracés copiés de blender/rendus/vallee.json (routes), en px 1080 × 780.
 import type { Route, Trajet } from '../types'
 import { MAX_SVG, cadre, large, n, xml } from './dessin'
-import { TRONCON } from './trajets'
+import { TRONCON, chargement } from './trajets'
 
 type Point = readonly [number, number]
 const ROUTES: Record<Route, readonly Point[]> = {
@@ -17,8 +17,8 @@ const VISIBLE: Partial<Record<Route, Point>> = { 'm-d': [0.2, 0.96], 'c-f': [0.2
 const K = 1080 / 66
 const COS = Math.cos((58 * Math.PI) / 180)
 const CASE = 84
-const OR = '#ffc83d'
-const ROUGE = '#ff5148'
+export const OR = '#ffc83d'
+export const ROUGE = '#ff5148'
 /** Ce qui passe devant les rails, puis devant les wagonnets : feuillage de l'arbre, arène, étals. */
 const DEVANT_RAILS = [[391, 535, 52, 50], [581, 450, 76, 58], [812, 452, 64, 46]] as const
 const FEUILLAGE = [391, 528, 45, 44] as const
@@ -61,15 +61,15 @@ const masque = (id: string, trous: readonly (readonly number[])[]) =>
   `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="780"><rect width="1080" height="780" fill="#fff"/>` +
   trous.map(([x, y, rx, ry]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="#000"/>`).join('') + '</mask>'
 
-/** Les rails dorés du ticket suivi. Rien à dorer : pas de dessin. */
-export const dorure = (routes: readonly Route[]) =>
-  routes.length ? cadre(`<defs>${masque('r', DEVANT_RAILS)}</defs><g mask="url(#r)">${routes.map(r => rails(voie(r), OR)).join('')}</g>`) : ''
-
-/** L'image du chargement : parchemins au départ du château, puis potions (Sorcier) ou armes (Forgeron). */
-export function chargement(t: Trajet): string {
-  if (t.legs[0]?.route.startsWith('c')) return 'wagon_parchemins'
-  return `wagon_${t.metier === 'back' ? 'potions' : 'armes'}${t.legs[0]?.retour ? '_retour' : ''}`
-}
+/** Les rails du ticket suivi : dorés là où il est passé, en pointillés là où il doit encore passer. Rien à montrer : pas de dessin. */
+export const dorure = (faites: readonly Route[], restantes: readonly Route[] = []) =>
+  faites.length + restantes.length
+    ? cadre(
+        `<defs>${masque('r', DEVANT_RAILS)}</defs><g mask="url(#r)">` +
+          restantes.map(r => rails(voie(r), OR, 'stroke-dasharray="3 8" stroke-opacity=".85"')).join('') +
+          faites.map(r => rails(voie(r), OR)).join('') + '</g>',
+      )
+    : ''
 
 /**
  * Un trajet dans son propre dessin, qui ne dépend que de lui : l'activité des agents ne le redessine pas et ne le fait donc pas repartir.

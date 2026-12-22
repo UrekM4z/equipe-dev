@@ -14,6 +14,7 @@ Pas encore d'XP, de niveaux, de saisons ni de dragon.
 - Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.
 - Un ticket bouge quand un agent arrive dessus (Sorcier, Forgeron, Aventurier, Marchand) ou quand il est livré. Un développeur rappelé après les tests ou la relecture = un renvoi.
 - Le ticket suivi a ses rails dorés : bouton « Suivre » de sa fiche ou `/arene suivre <clé>` ; sinon, le dernier qui a bougé.
+- Sous la carte, le schéma du ticket suivi montre ses étapes : fait, en cours, à refaire, à venir. Sur les rails : doré = fait, pointillé = reste à faire, rouge = renvoi.
 - Sans ticket en cours, le bouton « Voir un exemple » (ou `/arene demo`) joue une minute de travail fictif, sans toucher aux vrais tickets.
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.

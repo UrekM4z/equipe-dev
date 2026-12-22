@@ -4,8 +4,9 @@ import type { TestBody } from 'claude-code/testing'
 import { COLONNES, MAX_SVG, decor, vie } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
-import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, renvoyes, suiviDe, voiesDorees } from './trajets'
-import { chargement, dorure, wagonnet } from './voies'
+import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, renvoyes, statut, suiviDe, voiesDorees, voiesRestantes } from './trajets'
+import { schema } from './schema'
+import { dorure, wagonnet } from './voies'
 import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
@@ -643,6 +644,7 @@ test('règles : un ticket back et front traverse le village, revient, puis est l
   // Tant que le même agent travaille, rien ne repart.
   expect(pas(chez('backend'), 20_000)).toEqual([])
   expect(voiesDorees(t, 'VIL-1')).toEqual(['c-a'])
+  expect(voiesRestantes(t, 'VIL-1')).toEqual(['a-r', 'r-m', 'm-d'])
   expect(pas(chez('frontend'), 30_000)).toEqual(['front:c-f'])
   expect(pas(chez('testeur'), 40_000)).toEqual(['back:a-r', 'front:f-r'])
   expect(t.enCours.map(chargement)).toEqual(['wagon_potions', 'wagon_armes'])
@@ -661,6 +663,7 @@ test('règles : un ticket back et front traverse le village, revient, puis est l
   expect(pas({}, 100_000, 'livre')).toEqual(['back:m-d', 'front:m-d'])
   expect(pas({}, 110_000, 'livre')).toEqual([])
   expect(voiesDorees(t, 'VIL-1')).toEqual([])
+  expect(voiesRestantes(t, 'VIL-1')).toEqual([])
 })
 
 test('règles : à l’ouverture on constate, sans rejouer les voyages passés', () => {
@@ -750,4 +753,35 @@ test('sans ticket, un bouton lance un exemple complet qui ne touche à rien', as
   expect(m.envois).toEqual([])
   expect(m.tous[`${ETAT}/tickets.json`]).toBe('{"tickets":{}}')
   await ui.unmount()
+})
+
+test('règles : le schéma dit ce qui est fait, en cours, à refaire et à venir', () => {
+  const vil = ticket()
+  const lire = (pos: number, renvois: number, actifs: object = {}, enCours: typeof TRAFIC_VIDE.enCours = []) =>
+    statut({ ...TRAFIC_VIDE, parcours: { 'VIL-1': { pos: { back: pos }, renvois } }, enCours }, { ...VIDE, tickets: [vil], actifs: actifs as never }, vil)
+  const travail = { b: { ...chez('backend').backend, taches: [{ id: '1', libelle: 'a', etat: 'faite' }, { id: '2', libelle: 'b', etat: 'encours' }] } }
+  expect(lire(1, 0, travail).gares.map(g => g.detail)).toEqual(['fait', 'en cours · 1/2', 'à venir', 'à venir', 'à venir'])
+  expect(lire(1, 0, travail).voies).toEqual(['fait', 'avenir', 'avenir', 'avenir'])
+  const renvoi = demonstration(0).filter(x => x.legs[0]?.retour).map(x => ({ ...x, cle: 'VIL-1' }))
+  const s = lire(1, 1, {}, renvoi)
+  expect(s.voies).toEqual(['fait', 'retour', 'retour', 'avenir'])
+  expect(s.gares[2]?.detail).toBe('à refaire')
+  expect(s.ou).toContain('↩ Arbre')
+  expect(s.wagon).toBe('wagon_potions_retour')
+  expect(lire(4, 0).gares.every(g => g.etat === 'fait')).toBe(true)
+  // Personne n'a encore pris le ticket : il est au plan.
+  expect(statut(TRAFIC_VIDE, { ...VIDE, tickets: [vil] }, vil).gares.map(g => g.etat)).toEqual(['ici', 'avenir', 'avenir', 'avenir', 'avenir'])
+  for (const w of [280, 1032]) expect(schema(s, w, 'A'.repeat(38_000)).length <= MAX_SVG).toBe(true)
+})
+
+test('le schéma du ticket suivi est sous la carte, large ou étroit', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await m.horloge.advance(2000)
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    expect((await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt)).some(a => a.startsWith('Étapes de VIL-'))).toBe(true)
+    expect(await textes(ui)).toContain('reste à faire')
+    await ui.unmount()
+  }
 })
