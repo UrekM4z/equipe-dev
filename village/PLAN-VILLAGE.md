@@ -326,7 +326,7 @@ Si une liste de tâches existe, afficher plutôt la tâche en cours (« écrit l
 2. **Plateau** : bloc de 1080 × 780 px, coins arrondis de 16 px. Fond = **une seule image**, la vallée rendue dans Blender
    (`blender/rendus/vallee.png`, servie en JPEG : `maquette/vallee.jpg`), posée en `0 0 / 1080px 780px`. Le village est au creux
    **rond** d'une montagne (cirque) : prairie verte, voies ferrées entre les bâtiments, crête rocheuse et ciel au fond, collines devant.
-   Choix de l'utilisateur : pas d'îles sous les bâtiments, pas de neige, pas de numéros d'étape, peu de sapins dans le fond de vallée,
+   Choix de l'utilisateur : pas d'îles sous les bâtiments, pas de neige (sauf dans le décor d'hiver, depuis la v0.7.0), pas de numéros d'étape, peu de sapins dans le fond de vallée,
    bâtiments espacés pour que toutes les étiquettes se lisent. Rester épuré.
 3. **Légende** des tracés.
 4. **Carte du ticket suivi** : barre par étape (Plan 100 % → Réalisation 60 % (3/5) → Tests à venir → Review à venir),

@@ -1,37 +1,62 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Fenetre, Message, Projet, Role, Village } from '../types'
-import { COLONNES, decor, estCompact, resume, vie, zone } from './dessin'
+import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Village } from '../types'
+import { CLAIR } from './couleurs'
+import { TRANCHES, cadrer, colonnes, decor, estCompact, grossir, resume, vie, vuePanneau, vuePleine, zone } from './dessin'
 import {
   GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
 } from './discussion'
 import type { Sujet } from './discussion'
 import {
-  ROLES, VIDE, actionDe, cleDans, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
 } from './etat'
 import type { LigneAgent } from './etat'
 import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
+import { PROFIL_VIDE, SAISON, compterBloquants, gagner, gainOutil, jourDe, lireProfil, lireSaison, milliers, niveauDe, profilDemo, saisonDe, titreDe, xpTotal } from './jeu'
+import type { Fait } from './jeu'
+import { ambiance, auras, eclat } from './magie'
+import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
+import type { Reglages } from './sources'
+import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
+import { habiller, panneau } from './verre'
+import { dorure, wagonnet } from './voies'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
-// Largeur d'une colonne du panneau, en pixels, hors terminal : sert seulement à choisir la taille du texte.
+// Taille d'une case du panneau, en pixels, hors terminal : sert à choisir la taille du texte et la forme de la carte.
 const PX_COLONNE = 8
+const PX_LIGNE = 20
 const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-1' })
 const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { shape: 'fils-1' })
 const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
-const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-1' })
+const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
+const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
+const trafic = atom({ plugin: 'equipe-dev-arene', key: 'trafic' } as const, TRAFIC_VIDE, { shape: 'trafic-1' })
+const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROFIL_VIDE, { shape: 'profil-1' })
+const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
-const IMAGES = ['vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
+const IMAGES = [...WAGONS, 'flou', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
-const chargerImages = ($: EngineInterface) =>
-  (images ??= Promise.all(
-    IMAGES.map(async nom => {
-      const lu = await $.fs.read(`${$.plugin.root}/assets/${nom}.webp`, { as: 'bytes' }).catch(() => undefined)
-      return [nom, lu?.base64 ?? ''] as const
-    }),
-  ).then(paires => Object.fromEntries(paires)))
+const decors: Partial<Record<Saison, Promise<Record<string, string>>>> = {}
+/** Des images du mod. `suffixe` choisit la version d'une saison ; les clés restent les noms simples. */
+const lireImages = async ($: EngineInterface, noms: readonly string[], suffixe = ''): Promise<Record<string, string>> =>
+  Object.fromEntries(
+    await Promise.all(
+      noms.map(async nom => {
+        const lu = await $.fs.read(`${$.plugin.root}/assets/${nom}${suffixe}.webp`, { as: 'bytes' }).catch(() => undefined)
+        return [nom, lu?.base64 ?? ''] as const
+      }),
+    ),
+  )
+/** Les personnages, puis la vallée de la saison, lue la première fois qu'on la montre. */
+async function chargerImages($: EngineInterface, saison: Saison) {
+  const communes = (images ??= lireImages($, IMAGES))
+  const vallee = (decors[saison] ??= lireImages($, ['vallee', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
+  return { ...(await communes), ...(await vallee) }
+}
 
 /** Le village observe : une erreur ici ne doit jamais gêner l'équipe. */
 async function sansGener($: EngineInterface, travail: () => Promise<unknown>) {
@@ -44,27 +69,25 @@ async function sansGener($: EngineInterface, travail: () => Promise<unknown>) {
 
 // --- La file de tickets : <état>/tickets.json, écrit par equipe-ticket (voir plugins/equipe-dev/scripts/commun.sh) ---
 
-/** Le dossier d'état du projet, calculé comme dans commun.sh. */
-async function dossierEtat($: EngineInterface): Promise<string | undefined> {
+type Lieu = { dossier: string; arene: string; racine: string; reglages: Reglages }
+
+/** Le projet ouvert : ses réglages et son dossier d'état, calculé comme dans commun.sh. */
+async function lieu($: EngineInterface): Promise<Lieu | undefined> {
   const maison = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
   const arene = (await $.env.get('EQUIPE_ARENE')) ?? (maison && `${maison}/.claude/arene`)
   const copie = await $.vcs.detect({ path: await $.session.root() })
   if (!arene || !copie) return undefined
   const racine = copie.mainRoot ?? copie.root
-  let depot = await $.fs
-    .read(`${racine}/.claude/arene.json`)
-    .then(s => String((JSON.parse(s) as { github?: { depot?: string } }).github?.depot ?? ''))
-    .catch(() => '')
-  if (!depot || depot.includes('<')) {
-    depot = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(copie.remote ?? '')?.[1] ?? ''
-  }
-  if (depot) return `${arene}/projets/${depot.replace(/\//g, '_')}`
+  const reglages = lireReglages(await $.fs.read(`${racine}/.claude/arene.json`).catch(() => ''))
+  const depot = reglages.depot || depotValide(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(copie.remote ?? '')?.[1] ?? '')
+  const ici = { arene, racine, reglages: { ...reglages, depot } }
+  if (depot) return { ...ici, dossier: `${arene}/projets/${depot.replace(/\//g, '_')}` }
   // Sans dépôt GitHub, le nom est <dossier>-<somme de contrôle> : on ne le prend que s'il est seul.
   const debut = `${racine.split(/[\\/]/).pop()}-`
   const noms = (await $.fs.list(`${arene}/projets`).catch(() => []))
     .map(f => f.name)
     .filter(nom => nom.startsWith(debut) && /^\d+$/.test(nom.slice(debut.length)))
-  return noms.length === 1 ? `${arene}/projets/${noms[0]}` : undefined
+  return noms.length === 1 ? { ...ici, dossier: `${arene}/projets/${noms[0]}` } : undefined
 }
 
 let derniereLecture = ''
@@ -74,6 +97,7 @@ async function relever($: EngineInterface) {
   if (releveEnCours) return
   releveEnCours = true
   try {
+    await sansGener($, () => aLaSuite(() => releverProfil($)))
     const avant = await read($, village)
     const ids = Object.keys(avant.actifs)
     if (ids.length > 0) {
@@ -83,8 +107,9 @@ async function relever($: EngineInterface) {
       const partis = ids.filter(id => !vivants.has(id))
       if (partis.length > 0) await partir($, partis)
     }
-    const etat = await dossierEtat($)
-    if (!etat) return
+    const ici = await lieu($)
+    if (!ici) return
+    const etat = ici.dossier
     const fichier = `${etat}/tickets.json`
     const stat = await $.fs.stat(fichier).catch(() => undefined)
     const marque = `${fichier} ${stat?.mtimeMs} ${stat?.size}`
@@ -100,14 +125,28 @@ async function relever($: EngineInterface) {
       const cle = (await $.fs.read(`${etat}/garde/${id}`).catch(() => '')).trim()
       if (cle) await update($, village, v => modifier(v, id, { cle }))
     }
-    await releverProjet($, etat)
+    await releverProjet($, ici)
   } finally {
+    await sansGener($, () => circuler($))
     releveEnCours = false
   }
 }
 
+async function jouerExemple($: EngineInterface) {
+  const depart = await $.clock.now()
+  await update($, trafic, t => (t.demo !== undefined ? t : { ...t, demo: depart, attente: [...t.attente, ...demonstration(depart)] }))
+  await circuler($)
+}
+
+/** Fait partir et arriver les wagonnets. */
+async function circuler($: EngineInterface) {
+  const avant = await read($, trafic)
+  const suivant = avancer(avant, await read($, village), (await read($, projet)).passages, await $.clock.now())
+  if (suivant !== avant) await update($, trafic, () => suivant)
+}
+
 /** Ce que la veille, la ronde et les agents ont laissé dans le dossier d'état. */
-async function releverProjet($: EngineInterface, dossier: string) {
+async function releverProjet($: EngineInterface, { dossier, reglages }: Lieu) {
   const lire = (nom: string) => $.fs.read(`${dossier}/${nom}`).catch(() => '')
   const [veille, journal, contexte] = await Promise.all([lire('veille.json'), lire('journal.json'), lire('contexte.json')])
   const pause = await $.fs.stat(`${dossier}/pause`).then(() => true, () => false)
@@ -115,7 +154,7 @@ async function releverProjet($: EngineInterface, dossier: string) {
   const lueVeille = veille ? lireVeille(veille, await $.clock.now()) : undefined
   const lu = lireContexte(contexte)
   const suivant: Projet = {
-    dossier, passages, pause, journal: lireJournal(journal),
+    dossier, passages, pause, journal: lireJournal(journal), depot: reglages.depot, site: reglages.site, autres: reglages.autres,
     ...(lueVeille ? { veille: lueVeille } : {}), ...(lu ? { contexte: lu } : {}),
   }
   // Rien de neuf : on ne redessine pas.
@@ -144,6 +183,94 @@ const noter = ($: EngineInterface, dossier: string, finis: readonly Actif[]) =>
     return apres
   })
 
+// --- Jira et GitHub, en lecture seule ---
+
+type Reponse<T> = { etat: string; liste?: T[] }
+const raison = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+async function gh($: EngineInterface, args: readonly string[]): Promise<{ sortie?: string; etat: string }> {
+  try {
+    const r = await $.process.run(['gh', ...args], { timeoutMs: 30_000 })
+    if (r.exitCode === 0) return { sortie: r.stdout, etat: '' }
+    return { etat: /auth|login/i.test(r.stderr) ? 'GitHub : connecte-toi avec gh auth login.' : 'GitHub n’a pas répondu.' }
+  } catch {
+    return { etat: 'GitHub : la commande gh est introuvable ou trop lente.' }
+  }
+}
+
+async function lireTicketsSource($: EngineInterface, { arene, reglages: r }: Lieu): Promise<Reponse<Sources['tickets']['liste'][number]>> {
+  if (r.source === 'github') {
+    if (!r.depot) return { etat: 'Pas de dépôt GitHub.' }
+    const { sortie, etat } = await gh($, ['api', '-X', 'GET', `repos/${r.depot}/issues`, '-f', 'state=open', '-f', `labels=${r.label}`, '-f', 'per_page=50'])
+    const liste = sortie === undefined ? undefined : lireIssues(sortie)
+    return liste ? { etat: '', liste } : { etat: etat || 'Réponse de GitHub illisible.' }
+  }
+  if (r.source === 'aucune') return { etat: 'Aucune source de tickets : lance /equipe-dev:configurer.' }
+  if (!r.site || !r.jql) return { etat: 'Jira mal configuré : voir jira.site et jira.jql dans .claude/arene.json.' }
+  const secrets = await $.fs.read(`${arene}/secrets.json`).then(s => JSON.parse(s) as Record<string, unknown>).catch(() => ({}) as Record<string, unknown>)
+  const email = (await $.env.get('JIRA_EMAIL')) || secrets.jira_email
+  const jeton = (await $.env.get('JIRA_API_TOKEN')) || secrets.jira_token
+  if (typeof email !== 'string' || typeof jeton !== 'string' || !email || !jeton || jeton.startsWith('<')) {
+    return { etat: 'Jira non configuré sur cette machine : il manque ~/.claude/arene/secrets.json.' }
+  }
+  try {
+    // Pas de redirection suivie : le jeton ne doit aller nulle part ailleurs.
+    const rep = await $.http.fetch(urlJira(r.site, r.jql), {
+      headers: { Authorization: `Basic ${btoa(`${email}:${jeton}`)}`, Accept: 'application/json' }, redirect: 'manual',
+    })
+    if (rep.status === 401 || rep.status === 403) return { etat: `Jira refuse le jeton (${rep.status}).` }
+    if (!rep.ok) return { etat: `Jira a répondu ${rep.status} : vérifie jira.jql.` }
+    const liste = lireJira(rep.text)
+    return liste ? { etat: '', liste } : { etat: 'Réponse de Jira illisible.' }
+  } catch {
+    return { etat: 'Jira est injoignable.' }
+  }
+}
+
+async function lirePrsSource($: EngineInterface, { reglages: { depot } }: Lieu): Promise<Reponse<Sources['prs']['liste'][number]>> {
+  if (!depot) return { etat: 'Pas de dépôt GitHub.' }
+  const { sortie, etat } = await gh($, [
+    'pr', 'list', '--repo', depot, '--state', 'open', '--limit', '50',
+    '--json', 'number,title,author,headRefName,isDraft,statusCheckRollup,reviewDecision',
+  ])
+  const liste = sortie === undefined ? undefined : lirePrs(sortie)
+  return liste ? { etat: '', liste } : { etat: etat || 'Réponse de GitHub illisible.' }
+}
+
+let relecture = false
+/** Relit Jira et GitHub. Sans `force`, seulement si les données ont plus de deux minutes. Une panne garde l'ancienne liste. */
+async function relireSources($: EngineInterface, force: boolean) {
+  if (relecture) return
+  relecture = true
+  try {
+    const ici = await lieu($)
+    if (!ici) return
+    const fichier = `${ici.dossier}/sources.json`
+    let avant = await read($, sources)
+    if (!avant.date) avant = lireCache(await $.fs.read(fichier).catch(() => '')) ?? avant
+    if (!force && (await $.clock.now()) - avant.date < FRAICHEUR) {
+      await update($, sources, () => avant)
+      return
+    }
+    await update($, sources, () => ({ ...avant, enCours: true }))
+    const [tickets, prs, moi] = await Promise.all([
+      lireTicketsSource($, ici),
+      lirePrsSource($, ici),
+      avant.moi || gh($, ['api', 'user', '--jq', '.login']).then(r => (r.sortie ?? '').trim()),
+    ])
+    const suivant: Sources = {
+      date: await $.clock.now(), enCours: false, moi,
+      tickets: { etat: tickets.etat, liste: tickets.liste ?? avant.tickets.liste },
+      prs: { etat: prs.etat, liste: prs.liste ?? avant.prs.liste },
+    }
+    await update($, sources, () => suivant)
+    await $.fs.write(fichier, JSON.stringify(suivant))
+  } finally {
+    relecture = false
+    await update($, sources, s => (s.enCours ? { ...s, enCours: false } : s))
+  }
+}
+
 // --- Les discussions ---
 
 const cleStore = (dossier: string) => `fils:${dossier}`
@@ -168,12 +295,20 @@ async function envoyer($: EngineInterface, role: Role, sujet: Sujet, texte: stri
   if (!texte.trim()) return
   brouillon = ''
   const fil = cleFil(role, sujet.id)
-  const envoi = envoiDe(role, sujet, texte)
-  const echec = (raison: string) => sansGener($, () => dire($, fil, 'info', `Pas envoyé : ${raison}`))
+  await expedier($, fil, envoiDe(role, sujet, texte), texte)
+}
+
+/** Envoie, et note dans le fil ce qui est parti ou pourquoi ça n'est pas parti. */
+async function expedier($: EngineInterface, fil: string, envoi: Envoi, texte: string) {
+  const echec = (pourquoi: string) =>
+    sansGener($, async () => {
+      await update($, ouverte, o => (o.annonce ? { ...o, annonce: `⚠ Pas envoyé : ${pourquoi}` } : o))
+      await dire($, fil, 'info', `Pas envoyé : ${pourquoi}`)
+    })
   if (envoi.par === 'agent') {
     await dire($, fil, 'moi', texte)
     const r = await $.session.send({ to: { agentId: envoi.agentId }, text: envoi.texte }).catch((e: unknown) => ({
-      isDelivered: false as const, reason: e instanceof Error ? e.message : String(e),
+      isDelivered: false as const, reason: raison(e),
     }))
     if (!r.isDelivered) await echec(r.reason)
     return
@@ -181,22 +316,30 @@ async function envoyer($: EngineInterface, role: Role, sujet: Sujet, texte: stri
   if (envoi.par === 'commande') {
     await dire($, fil, 'moi', texte)
     // Sa réponse arrive par le tour qu'elle lance, dans le fil général. On n'attend pas : elle passe après le tour en cours.
-    void $.command.run({ command: envoi.commande, args: envoi.args }).catch((e: unknown) => echec(e instanceof Error ? e.message : String(e)))
+    void $.command.run({ command: envoi.commande, args: envoi.args }).catch((e: unknown) => echec(raison(e)))
     return
   }
   const attente = { fil, texte: envoi.texte }
   attentes.push(attente)
-  const oublier = (raison: string) => {
+  const oublier = (pourquoi: string) => {
     attentes = attentes.filter(a => a !== attente)
-    return echec(raison)
+    return echec(pourquoi)
   }
   // On n'attend pas l'envoi : la conversation peut être occupée un long moment.
   const parti = $.prompt.submit({ text: envoi.texte, asUser: true, consent: 'Message écrit dans le village' })
   void parti.then(
     r => (r.drop === undefined ? undefined : oublier(r.drop)),
-    (e: unknown) => oublier(e instanceof Error ? e.message : String(e)),
+    (e: unknown) => oublier(raison(e)),
   )
   await dire($, fil, 'moi', texte)
+}
+
+/** L'action confirmée part ; la fenêtre revient à sa page, plus rien n'est coché. */
+async function confirmer($: EngineInterface, f: Fenetre, demande: Demande) {
+  brouillon = ''
+  const { demande: _, coches: __, ...suite } = f
+  await update($, ouverte, () => ({ ouverte: suite as Fenetre, annonce: `✅ Demande envoyée : ${apercu(demande.envoi)}` }))
+  await expedier($, demande.fil ?? cleFil('lead', GENERAL), demande.envoi, apercu(demande.envoi))
 }
 
 async function basculerPause($: EngineInterface) {
@@ -205,6 +348,41 @@ async function basculerPause($: EngineInterface) {
   if (pause) await $.fs.remove(`${dossier}/pause`)
   else await $.fs.write(`${dossier}/pause`, '')
   await update($, projet, p => ({ ...p, pause: !pause }))
+}
+
+// --- Le score de la machine : $.store, partagé par toutes les sessions ---
+
+const CLE_PROFIL = 'profil'
+/** Relit et réécrit le profil sans perdre ce qu'une autre session vient de gagner. */
+const changerProfil = <T extends { profil: Profil }>($: EngineInterface, changer: (p: Profil) => T) =>
+  aLaSuite(async () => {
+    for (let essai = 0; essai < 5; essai++) {
+      const garde = await $.store.get(CLE_PROFIL, { isVersioned: true })
+      const fait = changer(lireProfil(garde.value))
+      const { isSet } = await $.store.set(CLE_PROFIL, fait.profil, { ifVersion: garde.version })
+      if (!isSet) continue
+      await update($, profil, () => fait.profil)
+      return fait
+    }
+    throw new Error('profil occupé par une autre session')
+  })
+
+async function recompenser($: EngineInterface, role: Role, fait: Fait) {
+  const quand = await $.clock.now()
+  const jour = jourDe(quand)
+  const { annonces, niveau } = await changerProfil($, p => gagner(p, role, jour, fait))
+  if (niveau !== undefined) await update($, monte, () => ({ role, niveau, quand }))
+  for (const annonce of annonces) $.ui.toast(annonce)
+}
+
+/** Ce qui a raté, en clair : une commande qui échoue sans rien dire laisse croire que le mod est éteint. */
+const tenter = (travail: () => Promise<unknown>): Promise<string> =>
+  travail().then(() => '', erreur => `Pas enregistré : ${raison(erreur)}. Réessaie.`)
+
+/** Les gains des autres sessions de la machine. */
+async function releverProfil($: EngineInterface) {
+  const lu = lireProfil(await $.store.get(CLE_PROFIL))
+  if (JSON.stringify(lu) !== JSON.stringify(await read($, profil))) await update($, profil, () => lu)
 }
 
 // --- Les agents ---
@@ -262,10 +440,43 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'arene' }, async $ => {
+  on('command.run', { command: 'arene' }, async ($, e) => {
     await sansGener($, () => relever($))
-    await $.ui.open({ id: PANNEAU, title: TITRE })
-    return { text: 'Village ouvert.' }
+    const [mot, cle] = e.args.trim().split(/\s+/)
+    let text = 'Village ouvert.'
+    if (mot === 'suivre') {
+      const connu = (await read($, village)).tickets.find(t => t.etat !== 'termine' && t.cle.toLowerCase() === cle?.toLowerCase())
+      if (!connu) return { text: `Ticket ${cle ?? ''} introuvable dans la file.` }
+      await update($, trafic, t => ({ ...t, suivi: connu.cle }))
+      text = `Ticket suivi : ${connu.cle}.`
+    } else if (mot === 'demo') {
+      await sansGener($, () => jouerExemple($))
+      text = 'Exemple lancé : deux tickets fictifs traversent le village en une minute, avec un renvoi. Aucun vrai ticket n’est touché.'
+    }
+    if (mot === 'saison') {
+      const saison = lireSaison(cle)
+      if (!saison) return { text: 'Saisons possibles : printemps, ete, automne, hiver, auto.' }
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...p, saison } })))
+      if (rate) return { text: rate }
+      text = saison === 'auto' ? 'La saison suit le calendrier.' : `Saison : ${SAISON[saison].nom}.`
+    } else if (mot === 'profil') {
+      const nom = couper(e.args.trim().slice(mot.length).trim(), 30)
+      if (!nom) return { text: `Profil de cette machine : ${(await read($, profil)).nom}. Pour le changer : /arene profil <nom>.` }
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...p, nom } })))
+      if (rate) return { text: rate }
+      text = `Profil renommé : ${nom}.`
+    } else if (mot === 'sync') {
+      await sansGener($, () => relireSources($, true))
+      text = 'Tickets et PR relus.'
+    } else if (mot === 'reset') {
+      if (cle !== 'oui') return { text: `Remettre à zéro les ${milliers(xpTotal(await read($, profil)))} XP, niveaux et badges de cette machine ? C’est définitif. Pour confirmer : /arene reset oui` }
+      const rate = await tenter(() => changerProfil($, p => ({ profil: { ...PROFIL_VIDE, nom: p.nom, saison: p.saison } })))
+      if (rate) return { text: rate }
+      await update($, monte, () => ({}))
+      text = 'XP, niveaux et badges remis à zéro.'
+    }
+    await sansGener($, () => $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }))
+    return { text }
   })
 
   on('agent.spawn', async ($, e, next) => {
@@ -275,7 +486,8 @@ export const register: Register = on => {
     if (role && id) {
       await sansGener($, async () => {
         await arriver($, id, role, e.description, e.prompt)
-        void $.ui.open({ id: PANNEAU, title: TITRE }).catch(() => undefined)
+        // Demandé par un agent, « full » ne prend jamais l'écran : il garde seulement le plein écran déjà ouvert.
+        void $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }).catch(() => undefined)
       })
     }
     return lance
@@ -299,6 +511,16 @@ export const register: Register = on => {
       })
     })
     const fait = await next(e)
+    if (suivi && fait.deny === undefined) {
+      await sansGener($, async () => {
+        const actif = (await read($, village)).actifs[id]
+        // Des tests qui échouent ont bien été lancés ; une modification ratée ne compte pas.
+        const gain = actif && (outil === 'Bash' || !fait.isError) ? gainOutil(actif.gains ?? {}, outil, String(args.command ?? '')) : undefined
+        if (!actif || !gain) return
+        await update($, village, v => modifier(v, id, { gains: gain.gains }))
+        await recompenser($, actif.role, gain.fait)
+      })
+    }
     if (suivi && fait.deny === undefined && !fait.isError) {
       await sansGener($, () =>
         update($, village, v => {
@@ -312,6 +534,11 @@ export const register: Register = on => {
 
   on('agent.report', async ($, e, next) => {
     const rapport = await next(e)
+    const role = roleDe(e.subagentType)
+    if (role) {
+      const bloquants = role === 'reviewer' ? compterBloquants(e.text) : 0
+      await sansGener($, () => recompenser($, role, { type: 'mission', statut: e.status, bloquants }))
+    }
     await sansGener($, async () => {
       const actif = (await read($, village)).actifs[e.agentId]
       if (!actif) return
@@ -347,34 +574,71 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
-    const v: Village = await read($, village)
-    const { ouverte: f } = await read($, ouverte)
-    const donnees = { v, fils: await read($, fils), projet: await read($, projet) }
-    const outils = $.ui.resolve(e)
+    const reel: Village = await read($, village)
+    const { ouverte: f, annonce } = await read($, ouverte)
+    // Les fenêtres gardent les vraies données : on n'écrit jamais à un agent fictif.
+    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), profil: await read($, profil), maintenant: await $.clock.now() }
+    const { v, t } = avecDemo(reel, donnees.trafic, donnees.maintenant)
+    if (t.demo !== undefined) donnees.profil = profilDemo(donnees.profil)
+    const p = donnees.profil
+    const saison = saisonDe(donnees.maintenant, p.saison)
+    const sprites = e.surface === 'terminal' ? undefined : await chargerImages($, saison)
+    const largeur = e.props.bodyColumns * PX_COLONNE
+    const compact = estCompact(largeur)
+    const plein = e.props.placement === 'full' && !compact
+    const vue = plein ? vuePleine(largeur, e.props.scroll.bodyRows * PX_LIGNE) : vuePanneau(largeur)
+    // Une fenêtre garde sa taille quand la carte grandit.
+    const part = (max: number, px: number) => Math.min(max, Math.round((px / largeur) * 100))
+    // Les marges et les bords des deux cadres prennent environ 48 pixels.
+    const largeurFil = Math.max(200, Math.round((compact ? largeur : (largeur * part(36, 420)) / 100) - 48))
+    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
     const gestes: Gestes = {
-      ouvrir: (suivante: Fenetre | undefined) => {
+      ouvrir: async (suivante: Fenetre | undefined) => {
+        if (suivante?.type === 'ticket' && estDemo(suivante.cle)) return
         brouillon = ''
+        const { onglet } = suivante?.type === 'agent' ? suivante : { onglet: undefined }
+        if (onglet === 'quetes' || onglet === 'prs' || onglet === 'tests') void sansGener($, () => relireSources($, false))
         return update($, ouverte, () => (suivante ? { ouverte: suivante } : {}))
       },
+      changer: suivante => update($, ouverte, () => ({ ouverte: suivante })),
+      demander: (depuis, faire) => {
+        const demande = faire(brouillon)
+        return update($, ouverte, () => ({ ouverte: { ...depuis, demande } }))
+      },
+      confirmer: demande => (f ? sansGener($, () => confirmer($, f, demande)) : Promise.resolve()),
+      relire: () => sansGener($, () => relireSources($, true)),
+      exemple: () => sansGener($, () => jouerExemple($)),
+      suivre: cle => update($, trafic, ({ suivi: _, ...t }) => (cle ? { ...t, suivi: cle } : t)),
       ecrire: texte => {
         brouillon = texte
       },
       envoyer: (role, sujet, texte) => sansGener($, () => envoyer($, role, sujet, texte ?? brouillon)),
       pause: () => sansGener($, () => basculerPause($)),
     }
+    const bandeau = annonce ? (
+      <outils.Box justifyContent="space-between" gap={1}>
+        <outils.Text>{couper(annonce, 160)}</outils.Text>
+        <outils.Button key="fermer-annonce" onPress={() => update($, ouverte, o => (o.ouverte ? { ouverte: o.ouverte } : {}))}>✕</outils.Button>
+      </outils.Box>
+    ) : null
     const agents = lignesAgents(v)
-    const tickets = lignesTickets(v)
+    const tickets = lignesTickets(v, enRoute(t))
+    const retours = renvoyes(t)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)
-    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets · ✅ ${livres(v)} livrés`
+    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets${t.enCours.length ? ` · 🛤️ ${t.enCours.length} en route` : ''}${retours ? ` · 🔴 ${retours} renvoyé${retours > 1 ? 's' : ''}` : ''} · ✅ ${livres(v)} livrés · ⭐ ${milliers(xpTotal(p))} XP`
+    const enseigne = `${SAISON[saison].emoji} ${SAISON[saison].nom} · profil ${p.nom}`
 
     if (e.surface === 'terminal') {
       const { Box, Text, Button } = $.ui.resolve(e)
       const maison = (l: LigneAgent) => {
         const { nom, lieu, emoji, couleur } = ROLES[l.role]
+        const niveau = niveauDe(p.agents[l.role].xp)
+        const titre = titreDe(l.role, niveau)
         const cle = l.actifs.map(a => a.cle ?? '—').join(', ')
         return (
           <Box flexDirection="column" width="50%" paddingX={1} borderStyle={cle ? 'bold' : 'round'} borderColor={cle ? couleur : 'promptBorder'}>
             <Text bold wrap="truncate-end">{emoji} {lieu} · {nom}</Text>
+            <Text wrap="truncate-end">{titre.objet} {titre.titre} · niv. {niveau}</Text>
             <Text dimColor={!cle} wrap="truncate-end">{cle ? l.fait : '💤 au repos'}</Text>
             <Text color={couleur} wrap="truncate-end">{cle ? `📜 ${cle}  ${fraction(l)}` : ' '}</Text>
           </Box>
@@ -383,27 +647,47 @@ export const register: Register = on => {
       const [chateau, forge, arbre, arene, marche] = agents.map(maison)
       return (
         <Box flexDirection="column">
+          <Text color={SAISON[saison].accent}>{enseigne}</Text>
           <Text dimColor>{bilan}</Text>
+          {bandeau}
           <Box>{forge}{arbre}</Box>
           <Box justifyContent="center">{chateau}</Box>
           <Box>{arene}{marche}</Box>
           <Box gap={1} flexWrap="wrap">
             {agents.map(l => <Button key={`voir-${l.role}`} onPress={() => gestes.ouvrir(fenetreDe(l.role))}>{ROLES[l.role].nom}</Button>)}
           </Box>
-          {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12)}
+          {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12)}
         </Box>
       )
     }
 
-    const { Box, Text, Svg, Button } = $.ui.resolve(e)
-    const sprites = await chargerImages($)
-    const largeur = e.props.bodyColumns * PX_COLONNE
-    const compact = estCompact(largeur)
+    const { Box, Text, Svg } = $.ui.resolve(e)
+    const { Button } = outils
+    const suivi = suiviDe(t, v.tickets)
+    const { faites, restantes } = lignes(t)
+    // L'éclat ne dure que quelques secondes : rouvrir le panneau plus tard ne le rejoue pas. L'exemple en montre un au renvoi réparé.
+    const reelle = await read($, monte)
+    const montee = t.demo === undefined ? reelle : { role: 'backend' as const, niveau: niveauDe(p.agents.backend.xp), quand: t.demo + 11 * TRONCON }
+    const depuis = donnees.maintenant - (montee.quand ?? 0)
+    const calques = [
+      { source: ambiance(saison, vue), alt: SAISON[saison].nom },
+      { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
+      ...t.enCours.slice(0, 6).map(x => ({
+        source: wagonnet(x, sprites ?? {}, x.cle === suivi || x.cle === DEMO, grossir(largeur)),
+        alt: `Wagonnet ${x.cle}${x.legs[0]?.retour ? ', renvoyé' : ''}`,
+      })),
+      { source: auras(Object.fromEntries(Object.entries(p.agents).map(([role, a]) => [role, niveauDe(a.xp)])) as Record<Role, number>), alt: 'Auras' },
+    ].filter(c => c.source !== '')
+    const [fond = '', ...tranches] = decor(sprites ?? {}, vue)
     const dessin = [
-      <Svg source={decor(sprites.vallee ?? '')} alt="La vallée du village" />,
+      <Svg source={cadrer(fond, vue)} alt="La vallée du village" />,
+      ...[...tranches.map(source => ({ source, alt: ' ' })), ...calques].map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(c.source, vue)} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={vie(v, sprites, largeur)} alt={resume(v)} />
+        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p), vue)} alt={resume(v)} />
       </Box>,
+      montee.role && montee.niveau !== undefined && depuis >= 0 && depuis < 5000 && (
+        <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(eclat(montee.role, montee.niveau), vue)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
+      ),
     ]
     if (e.props.placement === 'widget') return <Box position="relative">{dessin}</Box>
 
@@ -412,13 +696,13 @@ export const register: Register = on => {
       <Box position="relative" alignSelf="flex-start">
         {dessin}
         <Box position="absolute" top={0} left={0} right={0} bottom={0} gap={0}>
-          {COLONNES.map((c, i) => (
+          {colonnes(vue).map((c, i) => (
             <Box flexDirection="column" flexShrink={0} width={`${c.largeur}%`} height="100%" gap={0}>
               {c.zones.flatMap(z => [
                 <Box flexShrink={0} height={`${z.vide}%`} />,
                 <Button key={`zone-${z.role}-${i}`} plain label={`Ouvrir ${ROLES[z.role].nom}`} onPress={() => gestes.ouvrir(fenetreDe(z.role))}>
                   <Box key={`survol-${z.role}-${i}`} hover={{ backgroundColor: '#8fc2ff33' }}>
-                    <Svg source={zone(c.largeur, z.haut)} alt={ROLES[z.role].nom} />
+                    <Svg source={zone(c.largeur, z.haut, vue)} alt={ROLES[z.role].nom} />
                   </Box>
                 </Button>,
               ])}
@@ -426,24 +710,55 @@ export const register: Register = on => {
           ))}
         </Box>
         {!compact && !f && (
-          <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, gestes, 7)}</Box>
+          <Box position="absolute" top={0.5} right={1} width={`${part(34, 380)}%`}>{listeTickets(outils, v, t, gestes, 7)}</Box>
         )}
         {!compact && f && (
-          // Juste la place de la fenêtre : le reste de la carte reste cliquable. Le marché, dessous, s'ouvre par la rangée de boutons.
-          <Box position="absolute" top={0.5} right={1} width="40%">{fenetre(outils, f, donnees, gestes, true)}</Box>
+          // En haut à droite, là où il n'y a pas de bâtiment : toute la carte reste cliquable.
+          <Box position="absolute" top={0.5} right={1} width={`${part(36, 420)}%`}>{fenetre(outils, f, donnees, gestes)}</Box>
         )}
       </Box>
     )
 
+    const parler = <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+    if (plein) {
+      return (
+        // Toute la fenêtre, rien à faire défiler : si la carte dépasse d'un rien, c'est la forêt du bas qui est rognée.
+        <Box position="relative" height={e.props.scroll.bodyRows} width="100%" overflow="hidden" alignItems="flex-start">
+          {carte}
+          <Box position="absolute" top={0.5} left={1} flexDirection="column" gap={0.5} width={`${part(44, 470)}%`}>
+            {panneau(outils, (
+              <Box flexDirection="column" gap={0.5}>
+                <Box flexDirection="column">
+                  <Text color={SAISON[saison].accent} size="footnote" weight="semibold">{enseigne}</Text>
+                  <Text color={CLAIR} size="footnote">{bilan}</Text>
+                </Box>
+                <Box gap={1}>
+                  {parler}
+                  <Button key="reduire" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE }).then(() => undefined)}>Réduire</Button>
+                </Box>
+                {bandeau}
+              </Box>
+            ))}
+          </Box>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" gap={1}>
         <Box justifyContent="space-between" gap={1}>
-          <Text dimColor size="footnote">{bilan}</Text>
-          <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+          <Box flexDirection="column" flexShrink={1}>
+            <Text color={SAISON[saison].accent} size="footnote" weight="semibold">{enseigne}</Text>
+            <Text dimColor size="footnote">{bilan}</Text>
+          </Box>
+          <Box gap={1} flexShrink={0}>
+            {parler}
+            <Button key="agrandir" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }).then(() => undefined)}>Plein écran</Button>
+          </Box>
         </Box>
+        {bandeau}
         {carte}
         {compact && !f && occupes > 0 && auTravail(outils, v)}
-        {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12))}
+        {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, t, gestes, 12))}
       </Box>
     )
   })

@@ -1,8 +1,16 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { COLONNES, MAX_SVG, decor, vie } from './dessin'
+import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
+import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
+import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
+import { dorure, wagonnet } from './voies'
+import {
+  BADGES, PROFIL_VIDE, compterBloquants, gagner, gainOutil, lireProfil, lireSaison, niveauDe, profilDemo, saisonDe, titreDe, xpDuJour,
+} from './jeu'
+import { ambiance, auras, eclat } from './magie'
+import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
 const PANNEAU = {
@@ -28,10 +36,14 @@ const chemin = (p: string) => p.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/')
 function monde(on: On, fichiers: Record<string, string> = {}) {
   const agents: { id: string; type: string; description: string; status: string }[] = []
   const ouverts: string[] = []
+  const places: unknown[] = []
+  const lus: string[] = []
+  const verrou = { ferme: false }
   const horloge = mock.clock(on)
   mock.env(on, { USERPROFILE: '/maison' })
   const tous: Record<string, string> = { '/maison/.claude/arene/projets/moi_village/tickets.json': FILE, ...fichiers }
   on('fs.read', (_, e) => {
+    lus.push(chemin(e.path).split('/').pop() ?? '')
     if (chemin(e.path).endsWith('.webp')) return { value: { base64: 'AAAA' } }
     const contenu = tous[chemin(e.path)]
     if (contenu === undefined) throw new Error('ENOENT')
@@ -51,10 +63,14 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     return { value: undefined } as never
   })
   const garde: Record<string, unknown> = {}
-  on('store.get', (_, e) => ({ value: garde[e.key] }) as never)
+  const versions: Record<string, number> = {}
+  on('store.get', (_, e) => ({ value: garde[e.key], ...(e.isVersioned ? { version: versions[e.key] ?? 0 } : {}) }) as never)
   on('store.set', (_, e) => {
+    const version = versions[e.key] ?? 0
+    if (verrou.ferme || (e.ifVersion !== undefined && e.ifVersion !== version)) return { value: { isSet: false, version } } as never
     garde[e.key] = e.value
-    return { value: undefined } as never
+    versions[e.key] = version + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } } as never
   })
   const envois: { a?: string; texte: string }[] = []
   on('session.send', (_, e) => {
@@ -77,7 +93,13 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
   on('command.register', () => ({ value: { command: 'arene' } }))
   on('ui.open', (_, e) => {
     ouverts.push(e.id)
+    places.push(e.placement)
     return { value: { isPlaced: true } }
+  })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text))
+    return { value: undefined } as never
   })
   on('ui.log', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -93,7 +115,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
     return { result: {} }
   })
-  return { agents, ouverts, tous, horloge, envois, garde }
+  return { agents, ouverts, places, lus, verrou, tous, horloge, envois, garde, toasts }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
 const ETAT = '/maison/.claude/arene/projets/moi_village'
@@ -226,17 +248,26 @@ test('règles : clé, tâches, file, dessin', () => {
     images[`${nom}_anim`] = 'A'.repeat(23000)
   }
   for (const largeur of [400, 1080]) {
-    const svg = vie({ ...VIDE, actifs, tickets }, images, largeur)
+    const svg = vie({ ...VIDE, actifs, tickets }, images, largeur, profilDemo(PROFIL_VIDE))
     expect(svg.length <= MAX_SVG).toBe(true)
     expect(svg).toContain('&lt;b&gt;&amp;&quot; piège')
   }
-  expect(decor('A'.repeat(91000)).length <= MAX_SVG).toBe(true)
+  const pleine = vuePleine(1920, 1000)
+  const tranche = 'A'.repeat(127000)
+  const decors = decor({ vallee: tranche, vallee_1: tranche, vallee_2: tranche, vallee_3: tranche }, pleine)
+  expect(decors.length).toBe(3)
+  expect(decors.every(d => cadrer(d, pleine).length <= MAX_SVG)).toBe(true)
 })
 
 const monter = ($: Moteur, bodyColumns = 60) =>
   $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns } })
 type Ui = Awaited<ReturnType<typeof monter>>
-const textes = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+/** Tout le texte affiché, celui de la discussion dessinée compris. */
+const textes = async (ui: Ui) => {
+  const fil = (await ui.findAll({ type: 'Svg' })).filter(x => x.props.isInteractive).map(x => String(x.props.source))
+  const lu = fil.map(x => x.replace(/<style>.*?<\/style>/, '').replace(/<\/text>\s*/g, ' ').replace(/<[^>]*>/g, ''))
+  return [...(await ui.findAll({ type: 'Text' })).map(t => t.text), ...lu].join('\n')
+}
 const champ = async (ui: Ui) => String((await ui.find({ type: 'Input' }))?.key)
 
 test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux largeurs', async ($, on) => {
@@ -244,7 +275,7 @@ test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux la
   await $.session.start(DEMARRAGE)
   for (const colonnes of [60, 140]) {
     const ui = await monter($, colonnes)
-    for (const [i, c] of COLONNES.entries()) for (const z of c.zones) {
+    for (const [i, c] of zonesDe(vuePanneau(1080)).entries()) for (const z of c.zones) {
       await ui.press({ key: `zone-${z.role}-${i}` })
       expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeDefined()
       await ui.press({ key: 'fermer' })
@@ -257,19 +288,15 @@ test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux la
 test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($, on) => {
   monde(on)
   await $.session.start(DEMARRAGE)
-  const zones = COLONNES.flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
+  const zones = zonesDe(vuePanneau(1080)).flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
   // Un seul endroit cliquable par personnage.
   expect(zones.map(z => z.role).sort()).toEqual(['backend', 'frontend', 'lead', 'reviewer', 'testeur'])
   for (const colonnes of [60, 140]) {
     const ui = await monter($, colonnes)
     for (const z of zones) {
       await ui.press({ key: z.key })
-      expect(await textes(ui)).toContain(`${ROLES[z.role].emoji} ${ROLES[z.role].nom}`)
+      expect(await textes(ui)).toContain(`${ROLES[z.role].nom}\nApprenti · niv. 0 ·`)
       expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
-    }
-    if (colonnes === 140) {
-      await ui.press({ key: 'aller-frontend' })
-      expect(await textes(ui)).toContain('🔥 Forgeron')
     }
     await ui.press({ key: 'fermer' })
     await ui.unmount()
@@ -312,6 +339,38 @@ test('parler au Chef : le message part une fois, sa réponse revient dans le fil
   // La conversation générale n'est pas gardée d'une session à l'autre.
   expect(JSON.stringify(m.garde)).not.toContain('Où en est-on')
   await ui.unmount()
+})
+
+test('la discussion défile : tous les messages sont là, sans bouton, dans une hauteur limitée', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  for (let i = 1; i <= 15; i++) {
+    await $.turn.start({ text: `question ${i}`, turnId: `t${i}` } as never)
+    await $.turn.complete({ turnId: `t${i}`, answer: `**réponse ${i}** <b> ${'mot '.repeat(200)}FIN${i}`, reason: 'answer', isAborted: false, durationMs: 1 } as never)
+  }
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    await ui.press({ key: 'parler-au-chef' })
+    const fil = (await ui.findAll({ type: 'Svg' })).find(x => x.props.isInteractive)
+    const source = String(fil?.props.source)
+    for (const texte of ['question 1<', 'réponse 1 &lt;b&gt;', 'FIN1<', 'FIN15<']) expect(source).toContain(texte)
+    expect(Number(fil?.props.height)).toBe(HAUTEUR_FIL)
+    expect(await ui.find({ type: 'Button', key: 'tout-lire' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('règles : découpage du texte et poids du dessin', () => {
+  const long = 'x'.repeat(300)
+  expect(enLignes(long, 200).join('')).toBe(long)
+  expect(enLignes('un deux\n\ntrois', 500)).toEqual(['un deux', '', 'trois'])
+  const messages = Array.from({ length: 40 }, (_, i) => ({ de: 'agent' as const, texte: `n${i} ${'&<\n'.repeat(500)}`, heure: 0 }))
+  const { source } = dessinFil(messages, 250)
+  expect(source.length <= MAX_SVG).toBe(true)
+  // Si tout ne tient pas, ce sont les plus anciens qui tombent.
+  expect(source).toContain('>n39 ')
+  expect(source).not.toContain('>n0 ')
+  expect(dessinFil(messages.slice(0, 1).map(m => ({ ...m, texte: 'court' })), 250).hauteur < 80).toBe(true)
 })
 
 test('le bouton Envoyer envoie le texte tapé, et rien quand le champ est vide', async ($, on) => {
@@ -419,4 +478,459 @@ test('règles : sujets, envois, passages, veille', () => {
   expect(lireVeille(json, t + 60_000)).toMatchObject({ active: true, sources: [{ nom: 'Jira', suivis: 3 }] })
   expect(lireVeille(json, t + 3_600_000)?.active).toBe(false)
   expect(lireVeille('{"et', t)).toBeUndefined()
+})
+
+const REGLAGES = {
+  tickets: { source: 'jira' }, github: { depot: 'moi/village', relire_autres: false },
+  jira: { site: 'https://moi.atlassian.net', jql: 'project = VIL' },
+}
+const JIRA = JSON.stringify({
+  issues: ['VIL-1', 'VIL-51', 'VIL-52'].map(key => ({ key, fields: { summary: `Titre ${key}`, issuetype: { name: 'Story' }, status: { name: 'À faire' } } })),
+})
+const PRS = JSON.stringify([
+  { number: 57, title: 'La mienne', author: { login: 'moi' }, headRefName: 'a', isDraft: false, statusCheckRollup: [{ conclusion: 'SUCCESS' }], reviewDecision: '' },
+  { number: 58, title: 'Celle de Léa', author: { login: 'lea' }, headRefName: 'b', isDraft: true, statusCheckRollup: [{ conclusion: 'FAILURE' }], reviewDecision: '' },
+])
+
+/** Le même monde, avec Jira, gh et les commandes de l'équipe. */
+function mondeRelie(on: On, reglages: unknown = REGLAGES, statut = 200) {
+  const m = monde(on, {
+    '/projet/.claude/arene.json': JSON.stringify(reglages),
+    '/maison/.claude/arene/secrets.json': JSON.stringify({ jira_email: 'a@b.c', jira_token: 'SECRET' }),
+  })
+  const appels: { url: string; auth: string }[] = []
+  const reponse = { statut, corps: JIRA }
+  on('http.fetch', (_, e) => {
+    appels.push({ url: e.url, auth: String(e.init?.headers?.Authorization ?? '') })
+    return { value: { status: reponse.statut, ok: reponse.statut === 200, headers: {}, text: reponse.statut === 200 ? reponse.corps : 'non' } } as never
+  })
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('pr') ? PRS : 'moi\n', stderr: '' } }) as never)
+  on('command.run', (_, e) => {
+    if (e.command !== 'arene') m.envois.push({ texte: `/${e.command} ${e.args}` })
+    return { text: '' }
+  })
+  return { ...m, appels, reponse }
+}
+
+test('confier des tickets : rien ne part avant la confirmation', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  // VIL-1 est déjà en cours dans la file : visible, mais pas à cocher.
+  expect(await ui.find({ type: 'Button', key: 'choix-VIL-1' })).toBeUndefined()
+  expect(await textes(ui)).toContain('déjà en cours')
+  await ui.press({ key: 'lancer-quete' })
+  expect(await ui.find({ type: 'Button', key: 'confirmer' })).toBeUndefined()
+  await ui.input({ key: 'consigne-lead', text: 'sans migration', kind: 'change' })
+  await ui.press({ key: 'choix-VIL-51' })
+  await ui.press({ key: 'choix-VIL-52' })
+  await ui.press({ key: 'lancer-quete' })
+  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-51 VIL-52 (consigne : sans migration)')
+  await ui.press({ key: 'annuler' })
+  expect(m.envois).toEqual([])
+  await ui.press({ key: 'lancer-quete' })
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.length).toBe(1)
+  expect(m.envois[0]?.texte).toContain('/equipe-dev:feature VIL-51 VIL-52')
+  expect(await textes(ui)).toContain('Demande envoyée')
+  await ui.unmount()
+})
+
+test('faire relire et tester une PR ; celles des autres restent masquées par défaut', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'zone-reviewer-4' })
+  await ui.press({ key: 'relire' })
+  expect(await textes(ui)).toContain('CI ✅')
+  expect(await textes(ui)).not.toContain('Celle de Léa')
+  await ui.press({ key: 'toutes' })
+  expect(await textes(ui)).toContain('Celle de Léa')
+  await ui.press({ key: 'choix-#57' })
+  await ui.press({ key: 'securite' })
+  await ui.press({ key: 'lancer-review' })
+  await ui.press({ key: 'confirmer' })
+  await ui.press({ key: 'zone-testeur-3' })
+  await ui.press({ key: 'tester-#57' })
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #57 --securite', '/equipe-dev:tester #57'])
+  await ui.unmount()
+})
+
+test('au-delà de quatre tickets, un bouton montre les autres', async ($, on) => {
+  const m = mondeRelie(on)
+  m.reponse.corps = JSON.stringify({ issues: Array.from({ length: 13 }, (_, i) => ({ key: `VIL-${i + 60}`, fields: { summary: 'T' } })) })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  expect(await ui.find({ type: 'Button', key: 'choix-VIL-72' })).toBeUndefined()
+  await ui.press({ key: 'tout-voir' })
+  await ui.press({ key: 'choix-VIL-72' })
+  await ui.press({ key: 'lancer-quete' })
+  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-72')
+  await ui.unmount()
+})
+
+test('un plan se valide depuis sa fiche', async ($, on) => {
+  const m = mondeRelie(on)
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-9': { titre: 'Export', etat: 'a-valider', ordre: 1 } } })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'ticket-VIL-9' })
+  await ui.press({ key: 'valider' })
+  expect(m.envois).toEqual([])
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.map(e => e.texte)).toEqual(['[VIL-9] Je valide le plan de VIL-9, tu peux le lancer.'])
+  await ui.unmount()
+})
+
+test('Jira en panne : le message est clair, la liste précédente reste, le jeton n’est écrit nulle part', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  m.reponse.statut = 401
+  await ui.press({ key: 'relire' })
+  const vu = await textes(ui)
+  expect(vu).toContain('Jira refuse le jeton (401)')
+  expect(vu).toContain('VIL-51')
+  const jeton = btoa('a@b.c:SECRET')
+  expect(m.appels[0]?.auth).toBe(`Basic ${jeton}`)
+  const partout = JSON.stringify([m.garde, m.tous[`${ETAT}/sources.json`], vu])
+  expect(partout).not.toContain('SECRET')
+  expect(partout).not.toContain(jeton)
+  await ui.unmount()
+})
+
+test('le jeton ne part jamais vers un autre site qu’Atlassian', async ($, on) => {
+  const m = mondeRelie(on, { ...REGLAGES, jira: { site: 'https://pirate.example', jql: 'x' } })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  expect(m.appels).toEqual([])
+  expect(await textes(ui)).toContain('Jira mal configuré')
+  await ui.unmount()
+})
+
+test('règles : réglages, réponses, commandes', () => {
+  for (const site of ['http://x.atlassian.net', 'https://x.atlassian.net.pirate.fr', 'https://pirate.fr/.atlassian.net', 'https://a@b.atlassian.net', 'https://<espace>.atlassian.net']) {
+    expect(lireReglages(JSON.stringify({ jira: { site } })).site).toBe('')
+  }
+  expect(lireReglages('{"github":{"depot":"--repo/x"}}').depot).toBe('')
+  expect(lireReglages('').autres).toBe(true)
+  // Une clé inattendue n'entre jamais dans une commande.
+  expect(lireJira(JSON.stringify({ issues: [{ key: 'VIL-1 --x', fields: {} }, { key: 'VIL-2', fields: {} }] }))?.map(t => t.cle)).toEqual(['VIL-2'])
+  expect(lireJira('{"errorMessages":[]}')).toBeUndefined()
+  expect(quete('backend', ['VIL-2'], ' a\nb ')).toEqual({ par: 'commande', commande: 'equipe-dev:feature', args: 'VIL-2 (consigne : backend seul, a b)' })
+  expect(relecture(['#1', '#2'], false)).toMatchObject({ args: '#1 #2' })
+  expect(occupe('VIL-1', [], [{ cle: 'VIL-1' }])).toContain('agent')
+  const s = { ...SOURCES_VIDES, moi: 'moi', prs: { etat: '', liste: lirePrs(PRS) ?? [] } }
+  expect(prsVisibles(s, [], false)).toMatchObject({ visibles: [{ n: 57 }], masquees: 1 })
+  expect(prsVisibles(s, [{ cle: 'A', titre: '', etat: '', ordre: 0, branche: 'b' }], false).visibles.length).toBe(2)
+  expect(lireCache('{"date":1}')).toBeUndefined()
+})
+
+test('un seul bouton Envoyer : le champ n’en demande pas un second à l’app', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($, 140)
+  await ui.press({ key: 'parler-au-chef' })
+  expect((await ui.find({ type: 'Input' }))?.props.submitLabel).toBeUndefined()
+  expect((await textes(ui)).split('Envoyer').length - 1).toBe(1)
+  await ui.unmount()
+})
+
+const ticket = (etat = 'encours', cle = 'VIL-1') => ({ cle, titre: 'Connexion', etat, ordre: 1 })
+const chez = (role: 'backend' | 'frontend' | 'testeur' | 'reviewer', id = role as string, cle = 'VIL-1') => ({ [id]: { id, role, mission: '', action: '', taches: [], cle } })
+const lu = (t: typeof TRAFIC_VIDE) => t.enCours.map(x => `${x.metier}:${x.legs.map(l => (l.retour ? '-' : '') + l.route).join(',')}`)
+
+test('règles : un ticket back et front traverse le village, revient, puis est livré', () => {
+  let t = avancer(TRAFIC_VIDE, { ...VIDE, tickets: [ticket()] }, {}, 0)
+  expect(t.enCours).toEqual([])
+  const pas = (actifs: object, maintenant: number, etat = 'encours') => {
+    t = avancer(t, { ...VIDE, tickets: [ticket(etat)], actifs: actifs as never }, {}, maintenant)
+    return lu(t)
+  }
+  expect(pas(chez('backend'), 10_000)).toEqual(['back:c-a'])
+  expect(enRoute(t)).toEqual({ 'VIL-1': '→ Arbre' })
+  // Tant que le même agent travaille, rien ne repart.
+  expect(pas(chez('backend'), 20_000)).toEqual([])
+  expect(lignes(t)).toEqual({ faites: ['c-a'], restantes: ['a-r', 'r-m', 'm-d'] })
+  expect(pas(chez('frontend'), 30_000)).toEqual(['front:c-f'])
+  expect(pas(chez('testeur'), 40_000)).toEqual(['back:a-r', 'front:f-r'])
+  expect(t.enCours.map(chargement)).toEqual(['wagon_potions', 'wagon_armes'])
+  expect(pas(chez('reviewer'), 50_000)).toEqual(['back:r-m', 'front:r-m'])
+  // Le Sorcier est rappelé : seule sa partie revient, en rouge.
+  expect(pas(chez('backend', 'b2'), 60_000)).toEqual(['back:-r-m,-a-r'])
+  expect(t.enCours.map(chargement)).toEqual(['wagon_potions_retour'])
+  expect(enRoute(t)).toEqual({ 'VIL-1': '↩ Arbre' })
+  expect(renvoyes(t)).toBe(1)
+  expect(etapes(t, 'VIL-1')).toContain('🟠 Arbre')
+  expect(pas(chez('testeur', 't2'), 80_000)).toEqual(['back:a-r'])
+  // Relecture lancée pendant ce trajet : le suivant attend.
+  expect(pas(chez('reviewer', 'r2'), 81_000)).toEqual(['back:a-r'])
+  expect(pas({}, 80_000 + TRONCON)).toEqual(['back:r-m'])
+  expect(renvoyes(t)).toBe(0)
+  expect(pas({}, 100_000, 'livre')).toEqual(['back:m-d', 'front:m-d'])
+  expect(pas({}, 110_000, 'livre')).toEqual([])
+  expect(lignes(t)).toEqual({ faites: [], restantes: [] })
+})
+
+test('règles : à l’ouverture on constate, sans rejouer les voyages passés', () => {
+  const passage = (agentId: string, date: string) => ({ agentId, statut: 'termine' as const, session: '', date })
+  const passages = { 'VIL-1': { backend: passage('b', '2026-01-01'), testeur: passage('t', '2026-01-02') } }
+  const v = { ...VIDE, tickets: [ticket()], actifs: chez('reviewer') as never }
+  const t = avancer(TRAFIC_VIDE, v, passages, 0)
+  expect(t.enCours).toEqual([])
+  expect(t.parcours['VIL-1']?.pos).toEqual({ back: 3 })
+  expect(avancer(t, v, passages, 5000)).toBe(t)
+  expect(suiviDe(t, v.tickets)).toBe('VIL-1')
+  // Un ticket inconnu des développeurs n'a pas de chemin à dessiner.
+  expect(avancer({ ...TRAFIC_VIDE, vus: [] }, v, {}, 0).enCours).toEqual([])
+})
+
+test('règles : les wagonnets tiennent dans la limite et ne dépendent que d’eux', () => {
+  const images = Object.fromEntries(['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(n => [`wagon_${n}`, 'A'.repeat(38_000)]))
+  for (const t of demonstration(0)) {
+    const svg = wagonnet(t, images, true, 2.1)
+    expect(svg.length > 38_000 && svg.length <= MAX_SVG).toBe(true)
+    expect(wagonnet({ ...t, debut: 9, fin: 99 }, images, true, 2.1)).toBe(svg)
+    expect(svg).not.toContain('NaN')
+  }
+  expect(dorure([])).toBe('')
+  expect(dorure(['c-a', 'm-d'])).toContain('#ffc83d')
+})
+
+test('le Sorcier prend un ticket : un wagonnet part, puis les rails restent dorés', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await m.horloge.advance(2000)
+  await $.agent.spawn({ subagentType: 'equipe-dev:backend', description: 'VIL-1 route', prompt: '' } as never)
+  await m.horloge.advance(2000)
+  const ui = await monter($, 140)
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))
+  expect(await alts()).toContain('Wagonnet VIL-1')
+  expect(await textes(ui)).toContain('→ Arbre')
+  await m.horloge.advance(TRONCON + 2000)
+  expect(await alts()).not.toContain('Wagonnet VIL-1')
+  expect(await alts()).toContain('Chemin des tickets')
+  await ui.unmount()
+})
+
+test('/arene suivre et /arene demo', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const arene = async (args: string) => (await $.command.run({ command: 'arene', args } as never)).text
+  expect(await arene('suivre vil-2')).toContain('VIL-2')
+  expect(await arene('suivre VIL-404')).toContain('introuvable')
+  const ui = await monter($, 140)
+  expect(await textes(ui)).toContain('⭐ VIL-2')
+  await ui.press({ key: 'ticket-VIL-2' })
+  await ui.press({ key: 'suivre' })
+  await ui.press({ key: 'fermer' })
+  expect(await textes(ui)).not.toContain('⭐ VIL-2')
+  const avant = m.tous[`${ETAT}/tickets.json`]
+  expect(await arene('demo')).toContain('Aucun vrai ticket')
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))
+  expect(await alts()).toContain('Wagonnet DEMO-1')
+  await m.horloge.advance(TRONCON * 8)
+  expect(await alts()).toContain('Wagonnet DEMO-1, renvoyé')
+  await m.horloge.advance(TRONCON * 7)
+  expect((await alts()).filter(a => a.startsWith('Wagonnet'))).toEqual([])
+  expect(m.tous[`${ETAT}/tickets.json`]).toBe(avant)
+  await ui.unmount()
+})
+
+test('sans ticket, un bouton lance un exemple complet qui ne touche à rien', async ($, on) => {
+  const m = monde(on, { [`${ETAT}/tickets.json`]: '{"tickets":{}}' })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($, 140)
+  await ui.press({ key: 'exemple' })
+  expect(await textes(ui)).toContain('Connexion par e-mail')
+  expect(await textes(ui)).toContain('→ Arbre')
+  // Le ticket fictif n'ouvre pas de fiche, et le Sorcier fictif ne reçoit pas de message.
+  await ui.press({ key: 'ticket-DEMO-1' })
+  expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeUndefined()
+  await m.horloge.advance(TRONCON * 1.5)
+  expect(await textes(ui)).toContain('🌳 Arbre · 1/3')
+  await ui.press({ key: 'zone-backend-2' })
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+  await ui.press({ key: 'fermer' })
+  await m.horloge.advance(TRONCON * 7)
+  expect(await textes(ui)).toContain('🔴 1 renvoyé')
+  await m.horloge.advance(TRONCON * 6)
+  expect(await textes(ui)).toContain('Aucun ticket en cours')
+  expect(m.envois).toEqual([])
+  expect(m.tous[`${ETAT}/tickets.json`]).toBe('{"tickets":{}}')
+  await ui.unmount()
+})
+
+test('règles : chaque ticket a sa ligne, celui du Forgeron comme celui du Sorcier', () => {
+  const parcours = { 'VIL-1': { pos: { back: 1 }, renvois: 0 }, 'VIL-2': { pos: { front: 2 }, renvois: 0 } }
+  const t = { ...TRAFIC_VIDE, suivi: 'VIL-1', parcours }
+  expect(lignes(t)).toEqual({ faites: ['c-a', 'c-f', 'f-r'], restantes: ['a-r', 'r-m', 'm-d'] })
+  // Le wagonnet dore les rails derrière lui, même si son ticket n'est pas suivi.
+  const front = demonstration(0).find(x => x.metier === 'front')
+  const images = { wagon_parchemins: 'AAAA' }
+  expect(front && wagonnet(front, images, false, 1)).toContain('stroke="#ffc83d"')
+})
+
+test('jeu : niveaux, titres et plafonds', () => {
+  expect([0, 79, 80, 1999, 2000, 72_000, 1e6].map(niveauDe)).toEqual([0, 0, 1, 4, 5, 30, 30])
+  expect(titreDe('frontend', 15)).toMatchObject({ titre: 'Maître', objet: '⚔️', complet: 'Maître forgeron' })
+  expect(titreDe('lead', 30).complet).toBe('Chef légendaire')
+
+  let gains = {}
+  let total = 0
+  const outil = (nom: string, commande: string, fois: number) => {
+    for (let i = 0; i < fois; i++) {
+      const g = gainOutil(gains, nom, commande)
+      if (g?.fait.type === 'outil') total += g.fait.xp
+      gains = g?.gains ?? gains
+    }
+  }
+  outil('Edit', '', 15)
+  expect(total).toBe(20)
+  outil('Bash', 'uv run pytest -q', 10)
+  expect(total).toBe(45)
+  outil('Bash', 'git commit -m "lint"', 1)
+  outil('Read', '', 1)
+  expect(total).toBe(45)
+
+  let p = PROFIL_VIDE
+  const mission = (statut: 'completed' | 'failed' | 'stopped', jour = '2026-01-05', bloquants = 0) => {
+    const r = gagner(p, 'reviewer', jour, { type: 'mission', statut, bloquants })
+    p = r.profil
+    return r.annonces.join(' ')
+  }
+  expect(mission('completed')).toContain('Première mission')
+  expect(mission('completed')).toContain('niveau 1')
+  for (let i = 0; i < 3; i++) mission('completed')
+  expect(p.agents.reviewer.badges).toContain('sans-faute')
+  for (let i = 0; i < 5; i++) mission('completed')
+  // 10 missions = 500 XP, mais 400 au plus par jour ; les missions, elles, comptent toutes.
+  expect(p.agents.reviewer).toMatchObject({ xp: 400, missions: 10, serie: 10 })
+  expect(p.agents.reviewer.badges).toContain('dix')
+  mission('stopped', '2026-01-06')
+  expect(p.agents.reviewer).toMatchObject({ xp: 405, duJour: 5, serie: 10, echecs: 0 })
+  expect(xpDuJour(p.agents.reviewer, '2026-01-07')).toBe(0)
+  mission('failed', '2026-01-06')
+  expect(p.agents.reviewer).toMatchObject({ serie: 0, echecs: 1 })
+  expect(mission('completed', '2026-01-07', 5)).toContain('Chasseur de bugs')
+  expect(p.agents.reviewer.xp).toBe(510)
+  expect(p.agents.backend.xp).toBe(0)
+})
+
+test('jeu : points bloquants, profil abîmé et saisons', () => {
+  expect(compterBloquants('- BLOQUANT : fuite\n**BLOQUANT** jeton\n1. BLOQUANT x\nBLOQUANT : aucun\nRien de BLOQUANT\nÀ CORRIGER')).toBe(3)
+  expect(lireProfil(undefined)).toEqual(PROFIL_VIDE)
+  expect(lireProfil({ nom: 3, saison: 'x', agents: { backend: { xp: -4, badges: 'non' }, lead: { xp: 90 } } }).agents).toMatchObject({ backend: { xp: 0, badges: [] }, lead: { xp: 90 } })
+  const le = (mois: number, jour: number) => saisonDe(new Date(2026, mois - 1, jour, 12).getTime())
+  expect([le(12, 20), le(12, 21), le(3, 19), le(3, 20), le(6, 21), le(9, 21), le(9, 22)]).toEqual(['automne', 'hiver', 'hiver', 'printemps', 'ete', 'ete', 'automne'])
+  expect(saisonDe(0, 'ete')).toBe('ete')
+  expect([lireSaison('Été'), lireSaison('auto'), lireSaison('mousson')]).toEqual(['ete', 'auto', undefined])
+  expect(new Set(BADGES.map(b => b.id)).size).toBe(BADGES.length)
+})
+
+test('jeu : les auras à tous les niveaux et les saisons restent des dessins valides', () => {
+  const tous = (n: number) => ({ lead: n, frontend: n, backend: n, testeur: n, reviewer: n })
+  expect(auras(tous(0))).toBe('')
+  for (const svg of [...Array.from({ length: 30 }, (_, i) => auras(tous(i + 1))), ...(['printemps', 'ete', 'automne', 'hiver'] as const).map(s => ambiance(s, vuePanneau(1080))), eclat('lead', 5)]) {
+    expect(svg.length <= MAX_SVG).toBe(true)
+    expect(svg).not.toMatch(/NaN|undefined|Infinity/)
+  }
+  expect(auras(tous(12))).toBe(auras(tous(12)))
+})
+
+test('une mission rapporte de l’XP, gardée sur la machine et visible dans la fiche', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Route', 'CLE=VIL-1')
+  await $.tool.call({ tool: 'Bash', command: 'pytest', agentId: 'a1' } as never)
+  await $.agent.report(rapport('a1'))
+  await lancer($, 'equipe-dev:backend', 'Suite', 'CLE=VIL-1')
+  await $.agent.report(rapport('a2'))
+  // Un agent hors de l'équipe ne rapporte rien.
+  await $.agent.report({ ...rapport('a9'), subagentType: 'Explore' })
+  expect((m.garde.profil as typeof PROFIL_VIDE).agents.backend).toMatchObject({ xp: 105, missions: 2, tests: 1 })
+  expect(m.toasts.join('\n')).toContain('Le Sorcier passe niveau 1')
+  const ui = await monter($, 140)
+  expect(await textes(ui)).toContain('⭐ 105 XP')
+  expect((await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))).toContain('Sorcier, niveau 1')
+  await ui.press({ key: 'zone-backend-2' })
+  await ui.press({ key: 'onglet-fiche' })
+  expect(await textes(ui)).toContain('Apprenti sorcier · niveau 1')
+  expect(await textes(ui)).toContain('🥇 Première mission')
+  expect(await textes(ui)).toContain('🔒 Vétéran')
+  await ui.unmount()
+})
+
+test('/arene saison, profil et reset', async ($, on) => {
+  const m = monde(on)
+  m.garde.profil = { ...PROFIL_VIDE, agents: { ...PROFIL_VIDE.agents, lead: { ...PROFIL_VIDE.agents.lead, xp: 2000 } } }
+  await $.session.start(DEMARRAGE)
+  const arene = async (args: string) => (await $.command.run({ command: 'arene', args } as never)).text
+  expect(await arene('saison mousson')).toContain('Saisons possibles')
+  expect(await arene('saison été')).toContain('Été')
+  expect(await arene('profil Maison du bois')).toContain('Maison du bois')
+  expect(await lire($, 'desktop', 140)).toContain('☀️ Été · profil Maison du bois')
+  expect(await arene('reset')).toContain('2 000 XP')
+  expect((m.garde.profil as typeof PROFIL_VIDE).agents.lead.xp).toBe(2000)
+  await arene('reset oui')
+  expect(m.garde.profil).toMatchObject({ nom: 'Maison du bois', saison: 'ete', agents: { lead: { xp: 0 } } })
+})
+
+test('la vue du plein écran a la forme de la fenêtre et garde tout le village', async () => {
+  for (const [largeur, hauteur] of [[1920, 1000], [1366, 700], [2560, 1300], [1200, 1000], [2560, 900]] as const) {
+    const vue = vuePleine(largeur, hauteur)
+    if (vue.h > 660 && vue.l > 1080) expect(Math.abs(vue.l / vue.h - largeur / hauteur) < 0.01).toBe(true)
+    // Des étiquettes de gauche à la grotte, de la forge à l'étiquette du Sorcier.
+    expect(vue.x <= 0 && vue.x + vue.l >= 1080 && vue.y <= 100 && vue.y + vue.h >= 700).toBe(true)
+    const cs = zonesDe(vue)
+    expect(cs.reduce((somme, c) => somme + c.largeur, 0) <= 100).toBe(true)
+    for (const c of cs) expect(c.zones.reduce((somme, z) => somme + z.vide + z.haut, 0) <= 100).toBe(true)
+  }
+})
+
+test('/arene ouvre en plein écran, on peut réduire et agrandir, un agent ne prend pas l’écran', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: '' } as never)
+  expect(m.places).toEqual(['full'])
+  const plein = { ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 230, placement: 'full', scroll: { offset: 0, bodyRows: 48 } } } as const
+  const ui = await $.ui.mount(plein as never) as Ui
+  for (const c of zonesDe(vuePleine(1840, 960)).entries()) for (const z of c[1].zones) {
+    await ui.press({ key: `zone-${z.role}-${c[0]}` })
+    expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
+  }
+  await ui.press({ key: 'reduire' })
+  await ui.unmount()
+  const petit = await monter($, 140)
+  await petit.press({ key: 'agrandir' })
+  await petit.unmount()
+  expect(m.places).toEqual(['full', undefined, 'full'])
+})
+
+test('chaque saison montre sa vallée, et une saison qui ne s’enregistre pas le dit', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  for (const [saison, fichier] of [['hiver', 'vallee_1_hiver.webp'], ['ete', 'vallee_1.webp'], ['printemps', 'vallee_1_printemps.webp'], ['automne', 'vallee_1_automne.webp']] as const) {
+    await $.command.run({ command: 'arene', args: `saison ${saison}` } as never)
+    const ui = await monter($, 140)
+    await ui.unmount()
+    expect(m.lus).toContain(fichier)
+  }
+  expect(m.places.every(p => p === 'full')).toBe(true)
+  m.verrou.ferme = true
+  const { text } = await $.command.run({ command: 'arene', args: 'saison hiver' } as never)
+  expect(text).toContain('Pas enregistré')
 })

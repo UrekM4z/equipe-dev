@@ -62,10 +62,10 @@ for k, pts in ROUTES.items():
 lib.mat('chemin', '#6d655a', rough=1); lib.mat('traverse', '#5a3a22', rough=.9); lib.mat('gravier', '#8b8377', rough=1)
 lib.mat('rail', '#aab4c2', rough=.35); lib.M['rail'].node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value = .6
 for k, pts in ROUTES.items():
-    ruban(k, pts, 2.7)
-    maille(k + '_t', [(rect(s, 0, .34, 2.1), .12, .32) for s in abscisse(POINTS[k], .85)], 'traverse')
-    maille(k + '_r', [(rect(s, c * .62, .34, .17), .25, .52) for s in abscisse(POINTS[k], .3) for c in (-1, 1)], 'rail')
-    maille(k + '_g', [(rect((s[0], s[1], s[2], s[3]), c * rc.uniform(1.15, 1.6), .3, .3), .02, .25) for s in abscisse(POINTS[k], .45) for c in (-1, 1) if rc.random() < .8], 'gravier')
+    ruban(k, pts, 2.7 * ECH)
+    maille(k + '_t', [(rect(s, 0, .34 * ECH, 2.1 * ECH), .12, .12 + .2 * ECH) for s in abscisse(POINTS[k], .85 * ECH)], 'traverse')
+    maille(k + '_r', [(rect(s, c * .62 * ECH, .34 * ECH, .17 * ECH), .12 + .13 * ECH, .12 + .4 * ECH) for s in abscisse(POINTS[k], .3 * ECH) for c in (-1, 1)], 'rail')
+    maille(k + '_g', [(rect((s[0], s[1], s[2], s[3]), c * rc.uniform(1.15, 1.6) * ECH, .3 * ECH, .3 * ECH), .02, .02 + .23 * ECH) for s in abscisse(POINTS[k], .45 * ECH) for c in (-1, 1) if rc.random() < .8], 'gravier')
 ''',
 'dalles': r'''
 for i, c in enumerate(('#c3bcae', '#aba496')): lib.mat('dalle%d' % i, c, rough=.9)

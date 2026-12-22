@@ -11,6 +11,8 @@ export type Actif = {
   cle?: string
   action: string
   taches: Tache[]
+  /** XP déjà pris sur cette mission, pour les plafonds. */
+  gains?: { edits?: number; tests?: number }
 }
 
 /** Un ticket tel que `equipe-ticket` l'écrit dans tickets.json. */
@@ -20,6 +22,7 @@ export type Ticket = {
   etat: string
   ordre: number
   pr?: number
+  branche?: string
 }
 
 export type Village = {
@@ -29,16 +32,63 @@ export type Village = {
   avancement: Record<string, { role: Role; faites: number; total: number }>
 }
 
+/** Une voie : c château, a arbre, f forge, r arène, m marché, d livré. */
+export type Route = 'c-a' | 'c-f' | 'a-r' | 'f-r' | 'r-m' | 'm-d'
+export type Metier = 'back' | 'front'
+/** Un wagonnet : un ou plusieurs tronçons à la suite, entre deux instants. */
+export type Trajet = { id: string; cle: string; metier: Metier; legs: { route: Route; retour: boolean }[]; debut: number; fin: number }
+/** Où en est chaque partie d'un ticket, de 0 (château) à 4 (livré), et combien de fois il est revenu. */
+export type Parcours = { pos: Partial<Record<Metier, number>>; renvois: number }
+export type Trafic = {
+  /** Agents déjà pris en compte ; absent tant que rien n'a été lu. */
+  vus?: string[]
+  parcours: Record<string, Parcours>
+  attente: Trajet[]
+  enCours: Trajet[]
+  /** Ticket choisi par l'utilisateur, et dernier qui a bougé. */
+  suivi?: string
+  dernier?: string
+  /** Départ de l'exemple en cours. */
+  demo?: number
+}
+
 /** Un message d'un fil de discussion. */
 export type Message = { de: 'moi' | 'agent' | 'info'; texte: string; heure: number }
 /** Les fils, par clé `<rôle>|<ticket>` ; le fil général du Chef est `lead|general`. */
 export type Fils = Record<string, Message[]>
 
-export type Onglet = 'discussion' | 'veille' | 'projet'
+export type Saison = 'printemps' | 'ete' | 'automne' | 'hiver'
+/** Ce qu'un personnage a gagné. `duJour` ne vaut que pour `jour` (AAAA-MM-JJ local). */
+export type FichePerso = {
+  xp: number
+  duJour: number
+  jour: string
+  missions: number
+  echecs: number
+  /** Missions terminées d'affilée sans échec. */
+  serie: number
+  bloquants: number
+  tests: number
+  badges: string[]
+}
+/** Le score de cette machine, gardé d'une session à l'autre. */
+export type Profil = { nom: string; saison: 'auto' | Saison; agents: Record<Role, FichePerso> }
+
+export type Onglet = 'discussion' | 'fiche' | 'quetes' | 'prs' | 'tests' | 'veille' | 'projet'
+
+/** Où part ce qu'on lance ou ce qu'on dit. */
+export type Envoi =
+  | { par: 'agent'; agentId: string; texte: string }
+  | { par: 'conversation'; texte: string }
+  | { par: 'commande'; commande: string; args: string }
+
+/** Une action qui attend la confirmation de l'utilisateur. */
+export type Demande = { titre: string; envoi: Envoi; fil?: string }
+/** Ce qui est coché ou en attente dans la fenêtre ouverte. */
+export type Choix = { coches?: string[]; securite?: boolean; toutes?: boolean; tout?: boolean; demande?: Demande }
 /** La fenêtre ouverte dans le village, une seule à la fois. */
-export type Fenetre =
-  | { type: 'agent'; role: Role; onglet: Onglet; sujet?: string }
-  | { type: 'ticket'; cle: string }
+export type Fenetre = Choix &
+  ({ type: 'agent'; role: Role; onglet: Onglet; sujet?: string } | { type: 'ticket'; cle: string })
 
 export type Passage = { agentId: string; statut: 'encours' | 'termine'; session: string; date: string }
 /** agents.json : pour chaque ticket et chaque rôle, le dernier agent passé dessus. Lu aussi par /equipe-dev:parler. */
@@ -59,7 +109,32 @@ export type Projet = {
   pause: boolean
   veille?: Veille
   journal: { heure: string; texte: string }[]
+  /** Dépôt GitHub et site Jira, pour les liens. */
+  depot: string
+  site: string
+  /** Faux : les PR des autres sont masquées. */
+  autres: boolean
   contexte?: { date: string; commit: string; fichiers: string[] }
+}
+
+export type TicketSource = { cle: string; titre: string; type: string; statut: string }
+export type Verification = '' | 'ok' | 'echec' | 'encours'
+export type PullRequest = {
+  n: number
+  titre: string
+  auteur: string
+  branche: string
+  brouillon: boolean
+  ci: Verification
+  avis: string
+}
+/** Ce que Jira et GitHub ont répondu. `etat` vide : tout va bien ; sinon, ce qui cloche. */
+export type Sources = {
+  date: number
+  enCours: boolean
+  tickets: { etat: string; liste: TicketSource[] }
+  prs: { etat: string; liste: PullRequest[] }
+  moi: string
 }
 
 declare module 'claude-code' {
@@ -67,8 +142,12 @@ declare module 'claude-code' {
     'equipe-dev-arene': {
       village: Shaped<Village>
       fils: Shaped<Fils>
-      fenetre: Shaped<{ ouverte?: Fenetre }>
+      fenetre: Shaped<{ ouverte?: Fenetre; annonce?: string }>
       projet: Shaped<Projet>
+      sources: Shaped<Sources>
+      trafic: Shaped<Trafic>
+      profil: Shaped<Profil>
+      eclat: Shaped<{ role?: Role; niveau?: number; quand?: number }>
     }
   }
 }
