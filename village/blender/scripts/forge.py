@@ -1,0 +1,25 @@
+import sys,math; import os; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); from lib import *
+reset(5); base_mats()
+mat('brick','#8f4a32'); mat('roofr','#7a2e1c'); mat('fire','#ff8a2a',emit='#ff6a00',strength=12); mat('smoke','#c9ced6',rough=1)
+plateau()
+# atelier
+box((-1.6,.8,.14+1.1),(4.2,3.6,2.2),'wood2')
+for i in range(5): box((-3.65+i*1.02,.8-1.82,.14+1.1),(.16,.12,2.2),'wood',.02)
+bpy.ops.mesh.primitive_cone_add(vertices=4,radius1=3.1,depth=1.6,location=(-1.6,.8,2.34+.8),rotation=(0,0,math.pi/4)); o=obj(bpy.context.object,'roofr',0); o.scale=(1.08,0.95,1)
+box((-1.6,.8-1.82,.14+.75),(1.1,.08,1.5),'dark',.01)
+box((-3,.8-1.82,1.4),(.6,.08,.5),'win',0)
+# grand four
+cyl((2.1,1.0,.14),1.7,3.2,'brick',12,.05)
+cone((2.1,1.0,3.34),1.75,1.3,'stone2',12,r2=.75)
+cyl((2.1,1.0,4.5),.7,2.2,'brick',12,.04)
+cyl((2.1,1.0,6.7),.82,.25,'stone2',12)
+bpy.ops.mesh.primitive_cylinder_add(vertices=16,radius=.75,depth=.6,location=(2.1+.55,1.0-1.45,1.15),rotation=(math.pi/2,0,math.radians(-20))); obj(bpy.context.object,'fire',0)
+box((2.1+.5,1.0-1.55,.4),(1.8,.5,.5),'stone2')
+bpy.ops.object.light_add(type='POINT',location=(2.6,-1.3,1.3)); l=bpy.context.object; l.data.energy=300; l.data.color=(1,.55,.2)
+for i,(dx,dy,z,r) in enumerate([(0,0,7.3,.45),(.3,.2,7.9,.6),(-.1,.5,8.6,.75)]): sphere((2.1+dx,1.0+dy,z),r,'smoke',2)
+# enclume + feu de braises
+box((.4,-2.0,.14+.35),(.5,.5,.7),'iron',.03); box((.4,-2.0,.14+.85),(1.1,.45,.3),'iron',.04)
+for (x,y) in [(-1,-2.3),(3.6,-1.6)]: box((x,y,.14+.3),(.6,.6,.6),'wood',.03)
+for i in range(3): cyl((-3.5+i*.35,-1.9,.14),.15,.9,'iron',8,0)
+for (x,y) in [(-4.4,-2),(4.6,-2.6),(-3.8,3.9),(4.5,3.4)]: pine(x,y)
+render(sys.argv[-1],'forge',target_z=2.8,ortho=16)

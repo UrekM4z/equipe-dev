@@ -1,0 +1,22 @@
+{
+  "langue": "fr",
+  "tickets": { "source": "github", "label": "equipe-dev" },
+  "jira": {
+    "site": "https://<espace>.atlassian.net",
+    "projet": "<CLE>",
+    "jql": "project = <CLE> AND statusCategory != Done AND sprint in openSprints() ORDER BY rank",
+    "ecrire": false
+  },
+  "github": { "depot": "<owner>/<repo>", "pr_brouillon": true },
+  "git": { "base": "", "branche": "equipe/{cle}-{titre}" },
+  "regles": { "validation": "toujours", "push": "demande" },
+  "worktrees": { "actif": true, "preparer": "", "port_base": 4100 },
+  "ronde": {
+    "jql": "project = <CLE> AND statusCategory = \"To Do\" AND sprint in openSprints() AND (labels = equipe-dev OR assignee = currentUser())",
+    "plafond_jour": 5,
+    "parallele": 2,
+    "valider_si": ["donnees", "securite", "dependances", "plus_de_5_taches"],
+    "veille_secondes": 120
+  },
+  "contexte": { "emplacement": "local" }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "equipe-dev",
+  "version": "0.9.0",
+  "description": "Équipe d'agents de développement full stack qui s'adapte à chaque projet, avec un worktree par ticket",
+  "author": { "name": "Urek" }
+}

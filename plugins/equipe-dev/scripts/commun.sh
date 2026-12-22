@@ -1,0 +1,44 @@
+# shellcheck shell=bash
+# Fonctions partagées par la veille, la file de tickets, la garde et le diagnostic.
+# Compatible bash 3.2 (macOS). Dépendances : git, jq.
+
+ARENE="${EQUIPE_ARENE:-$HOME/.claude/arene}"
+
+# Racine du dépôt principal, même si on est dans le worktree d'un ticket.
+racine_depot() {
+  local r
+  r=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  [ -n "$r" ] || return 1
+  (cd "$r" 2>/dev/null && pwd -P)
+}
+
+# Lit une valeur de .claude/arene.json. Vide si absente ou encore au modèle ("<...>").
+cfg() {
+  local v
+  [ -f "$CONF" ] || return 0
+  v=$(jq -r "($1) as \$v | if \$v == null then \"\" else (\$v|tostring) end" "$CONF" 2>/dev/null)
+  case "$v" in *"<"*">"*) ;; *) printf '%s' "$v";; esac
+}
+
+# Prépare RACINE, CONF, DEPOT et ETAT (dossier d'état propre à ce projet).
+charger_projet() {
+  RACINE=$(racine_depot) || return 1
+  CONF="$RACINE/.claude/arene.json"
+  DEPOT=$(cfg '.github.depot')
+  if [ -z "$DEPOT" ]; then
+    DEPOT=$(git -C "$RACINE" remote get-url origin 2>/dev/null \
+      | sed -nE 's#^(https://([^@/]*@)?github\.com/|(ssh://)?git@github\.com[:/])([^/]+/[^/]+)$#\4#p' | sed 's/\.git$//')
+  fi
+  if [ -n "$DEPOT" ]; then CLE_PROJET=$(printf '%s' "$DEPOT" | tr '/' '_')
+  else CLE_PROJET="$(basename "$RACINE")-$(printf '%s' "$RACINE" | cksum | cut -d' ' -f1)"; fi
+  ETAT="$ARENE/projets/$CLE_PROJET"
+  mkdir -p "$ETAT"
+}
+
+# Source des tickets : jira, github (issues) ou aucune.
+source_tickets() {
+  local s; s=$(cfg '.tickets.source')
+  if [ -n "$s" ]; then printf '%s' "$s"
+  elif [ -n "$(cfg '.jira.site')" ]; then printf 'jira'
+  else printf 'aucune'; fi
+}

@@ -1,0 +1,14 @@
+{
+  "description": "Garde des worktrees : un agent n'écrit que dans le dossier de son ticket",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|mcp__plugin_equipe-dev_playwright__.*",
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/garde.sh", "timeout": 15 }]
+      }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/garde.sh", "timeout": 15 }] }
+    ]
+  }
+}

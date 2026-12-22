@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# File de tickets de l'équipe : un ticket = un worktree git + une branche + un port.
+# Aide : equipe-ticket aide
+set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/commun.sh"
+
+aide() { cat <<'AIDE'
+equipe-ticket ajouter <clé> "<titre>" [--fichiers a,b/] [--apres <clé>] [--a-valider]
+equipe-ticket valider <clé>            le plan est accepté : le ticket passe en attente
+equipe-ticket suivant                  tickets qui peuvent démarrer maintenant
+equipe-ticket ouvrir <clé>             crée (ou retrouve) le worktree et démarre le ticket
+equipe-ticket livrer <clé> [--pr <n>]  travail terminé : libère la place, affiche la suite
+equipe-ticket pr <clé> <n>             note la PR ouverte pour ce ticket
+equipe-ticket suspendre <clé>          bloqué : libère la place, garde le worktree
+equipe-ticket reprendre <clé>          remet en attente un ticket livré ou suspendu
+equipe-ticket fermer <clé> [--forcer]  supprime le worktree (refuse s'il reste du travail non sauvegardé)
+equipe-ticket nettoyer                 ferme les tickets dont la PR est mergée
+equipe-ticket liste [--json]
+equipe-ticket etat                     dossier d'état de ce projet
+AIDE
+}
+mourir() { echo "ERREUR : $*" >&2; exit 1; }
+for outil in git jq; do command -v $outil >/dev/null || mourir "$outil manque"; done
+[ $# -gt 0 ] || { aide; exit 1; }
+charger_projet || mourir "ce dossier n'est pas un dépôt git"
+REG="$ETAT/tickets.json"; VERROU="$ETAT/tickets.verrou"
+PARALLELE=$(cfg '.ronde.parallele'); PARALLELE=${PARALLELE:-2}
+PLAFOND=$(cfg '.ronde.plafond_jour'); PLAFOND=${PLAFOND:-5}
+PORT_BASE=$(cfg '.worktrees.port_base'); PORT_BASE=${PORT_BASE:-4100}
+
+# --- Verrou (mkdir est atomique ; flock n'existe pas sur macOS) ---
+VERROUILLE=0
+liberer() { [ "$VERROUILLE" = 1 ] && rm -rf "$VERROU"; VERROUILLE=0; }
+trap liberer EXIT
+verrouiller() {
+  local i=0 pid
+  until mkdir "$VERROU" 2>/dev/null; do
+    pid=$(cat "$VERROU/pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$VERROU"; continue; fi
+    i=$((i+1)); [ $i -gt 150 ] && mourir "file occupée (verrou : $VERROU)"
+    sleep 0.2
+  done
+  VERROUILLE=1; echo $$ > "$VERROU/pid"
+}
+
+lire()  { jq -r --arg k "${CLE:-}" --arg jour "$(date +%F)" "$@" "$REG"; }
+ecrire() { jq --arg k "${CLE:-}" --arg jour "$(date +%F)" "$@" "$REG" > "$REG.$$" && mv "$REG.$$" "$REG" || mourir "écriture de la file impossible"; }
+champ() { lire ".tickets[\$k].$1 // empty"; }
+exige() { [ -n "$(champ etat)" ] || mourir "ticket $CLE inconnu (voir : equipe-ticket liste)"; }
+cle_valide() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || mourir "clé de ticket invalide : $1"; }
+
+# Une ligne JSON par ticket en attente : {cle, raison} (raison vide = peut démarrer)
+analyse() {
+  jq -c --argjson max "$PARALLELE" --argjson plafond "$PLAFOND" --arg jour "$(date +%F)" '
+    def touche($a; $b): $a == $b or ($a | startswith(($b | rtrimstr("/")) + "/")) or ($b | startswith(($a | rtrimstr("/")) + "/"));
+    .tickets as $t
+    | [$t[] | select(.etat == "encours")] as $actifs
+    | ([$t[] | select(.demarre_le == $jour)] | length) as $faits
+    | $t | to_entries | map(select(.value.etat == "attente")) | sort_by(.value.ordre)[]
+    | .value as $v
+    | {cle: .key, raison: (
+        if ($actifs | length) >= $max then "limite de \($max) tickets en parallèle atteinte"
+        elif ($v.demarre_le // "") == "" and $faits >= $plafond then "plafond de \($plafond) nouveaux tickets par jour atteint"
+        elif ($v.apres // "") != "" and (($t[$v.apres].etat // "") | IN("livre", "termine") | not) then "attend la fin de \($v.apres)"
+        else ([$actifs[] | . as $a | select(any($a.fichiers[]?; . as $x | any($v.fichiers[]?; touche(.; $x)))) | $a.cle] | if length > 0 then "touche aux mêmes fichiers que \(join(", "))" else "" end)
+        end)}' "$REG"
+}
+# N'affiche que ce qui tient dans les places libres.
+suivant() {
+  local n; n=$(analyse | jq -r 'select(.raison == "") | .cle' | head -n 1)
+  if [ -n "$n" ]; then echo "PROCHAIN=$n"; else echo "PROCHAIN="; analyse | jq -r '"\(.cle) : \(.raison)"'; fi
+}
+
+branche_principale() {
+  local b; b=$(cfg '.git.base')
+  [ -n "$b" ] || b=$(git -C "$RACINE" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+  [ -n "$b" ] || b=$(git -C "$RACINE" symbolic-ref --quiet --short HEAD)
+  printf '%s' "$b"
+}
+ref_existe() { git -C "$RACINE" show-ref --verify --quiet "$1"; }
+nom_branche() {
+  local modele slug
+  modele=$(cfg '.git.branche'); modele=${modele:-equipe/\{cle\}-\{titre\}}
+  slug=$(jq -rn --arg t "$1" '$t | gsub("[àâäáãåÀÂÄÁÃÅ]"; "a") | gsub("[éèêëÉÈÊË]"; "e") | gsub("[îïíìÎÏÍÌ]"; "i") | gsub("[ôöóòõÔÖÓÒÕ]"; "o")
+    | gsub("[ùûüúÙÛÜÚ]"; "u") | gsub("[çÇ]"; "c") | gsub("[ñÑ]"; "n") | ascii_downcase | gsub("[^a-z0-9]+"; "-") | .[0:40] | gsub("^-+|-+$"; "")')
+  modele=${modele//\{cle\}/$CLE}; modele=${modele//\{titre\}/$slug}
+  printf '%s' "$modele" | sed 's/[-/]*$//'
+}
+# Copie les fichiers ignorés par git listés dans .worktreeinclude (.env, etc.)
+copier_locaux() {
+  local inc="$RACINE/.worktreeinclude" f
+  [ -f "$inc" ] || return 0
+  git -C "$RACINE" ls-files -z --others --ignored --exclude-from="$inc" -- . ':(exclude).claude/worktrees' | while IFS= read -r -d '' f; do
+    git -C "$RACINE" check-ignore -q -- "$f" || continue
+    [ -e "$1/$f" ] && continue
+    mkdir -p "$1/$(dirname "$f")" && cp -p "$RACINE/$f" "$1/$f"
+  done
+}
+infos() { lire '.tickets[$k] | "DOSSIER=\(.dossier)\nBRANCHE=\(.branche)\nBASE=\(.base)\nPORT=\(.port)"'; }
+
+verrouiller
+[ -s "$REG" ] || echo '{"tickets":{}}' > "$REG"
+CMD=$1; shift
+case "$CMD" in
+  aide|-h|--help) aide;;
+  etat) echo "$ETAT";;
+  suivant) suivant;;
+  liste)
+    if [ "${1:-}" = "--json" ]; then cat "$REG"
+    else jq -r '.tickets | to_entries | map(select(.value.etat != "termine")) | sort_by(.value.ordre)[] | [.key, .value.etat, (.value.branche // "-"), (if .value.pr then "PR #\(.value.pr)" else "-" end), .value.titre] | @tsv' "$REG"; fi;;
+  nettoyer)
+    [ -n "$DEPOT" ] || mourir "pas de dépôt GitHub configuré"
+    AFAIRE=$(jq -r '.tickets | to_entries[] | select(.value.etat == "livre" and .value.pr != null) | "\(.key) \(.value.pr)"' "$REG")
+    liberer
+    while read -r k n; do
+      [ -n "$k" ] || continue
+      case "$(gh api "repos/$DEPOT/pulls/$n" --jq 'if .merged then "mergee" else .state end' 2>/dev/null)" in
+        mergee) "$0" fermer "$k";;
+        closed) echo "$k : PR #$n fermée sans merge, worktree gardé";;
+      esac
+    done <<< "$AFAIRE";;
+  ajouter|valider|ouvrir|livrer|pr|suspendre|reprendre|fermer)
+    [ $# -gt 0 ] || mourir "clé de ticket manquante"
+    CLE=$1; shift; cle_valide "$CLE"
+    case "$CMD" in
+      ajouter)
+        [ $# -gt 0 ] || mourir "titre manquant"
+        TITRE=$1; shift; FICHIERS=""; APRES=""; DEPART="attente"
+        while [ $# -gt 0 ]; do case "$1" in
+          --fichiers) FICHIERS=${2:-}; shift; shift || true;;
+          --apres) APRES=${2:-}; shift; shift || true;;
+          --a-valider) DEPART="a-valider"; shift;;
+          *) mourir "option inconnue : $1";;
+        esac; done
+        E=$(champ etat); [ -z "$E" ] || [ "$E" = "termine" ] || { echo "$CLE est déjà dans la file ($E)"; exit 0; }
+        if [ -n "$APRES" ]; then
+          [ "$APRES" != "$CLE" ] || mourir "un ticket ne peut pas dépendre de lui-même"
+          [ -n "$(jq -r --arg a "$APRES" '.tickets[$a].etat // empty' "$REG")" ] || mourir "ajoute d'abord $APRES"
+        fi
+        ecrire --arg t "$TITRE" --arg f "$FICHIERS" --arg a "$APRES" --arg e "$DEPART" '
+          .tickets[$k] = {cle: $k, titre: $t, etat: $e, ordre: (([.tickets[].ordre] | max // 0) + 1),
+            fichiers: ($f | split(",") | map(gsub("^(\\s|\\./)+|\\s+$"; "") | select(. != ""))), apres: (if $a == "" then null else $a end)}'
+        echo "$CLE ajouté ($DEPART)"; suivant;;
+      valider)
+        exige; [ "$(champ etat)" = "a-valider" ] || mourir "$CLE n'attend pas de validation"
+        ecrire '.tickets[$k].etat = "attente"'; suivant;;
+      ouvrir)
+        exige
+        case "$(champ etat)" in
+          encours) infos; exit 0;;
+          attente) ;;
+          *) mourir "$CLE est « $(champ etat) » : valide-le ou remets-le en attente d'abord";;
+        esac
+        R=$(analyse | jq -r --arg k "$CLE" 'select(.cle == $k) | .raison'); [ -z "$R" ] || mourir "$CLE ne peut pas démarrer : $R"
+        DOSSIER=$(champ dossier); BRANCHE=$(champ branche); BASE=$(champ base)
+        if [ -z "$DOSSIER" ] || [ ! -d "$DOSSIER" ]; then
+          [ ! -L "$RACINE/.claude" ] && [ ! -L "$RACINE/.claude/worktrees" ] || mourir ".claude/worktrees ne doit pas être un lien symbolique"
+          DOSSIER="$RACINE/.claude/worktrees/$CLE"
+          [ ! -e "$DOSSIER" ] || mourir "$DOSSIER existe déjà sans être suivi par l'équipe"
+          [ -n "$BRANCHE" ] || BRANCHE=$(nom_branche "$(champ titre)")
+          git check-ref-format --branch "$BRANCHE" >/dev/null 2>&1 || mourir "nom de branche invalide : $BRANCHE"
+          EXCLURE=$(git -C "$RACINE" rev-parse --path-format=absolute --git-path info/exclude); mkdir -p "$(dirname "$EXCLURE")"
+          grep -qxF '/.claude/worktrees/' "$EXCLURE" 2>/dev/null || echo '/.claude/worktrees/' >> "$EXCLURE"
+          git -C "$RACINE" worktree prune
+          if git -C "$RACINE" remote get-url origin >/dev/null 2>&1; then
+            GIT_TERMINAL_PROMPT=0 git -C "$RACINE" fetch --quiet origin 2>/dev/null || echo "ATTENTION : fetch impossible, base locale utilisée" >&2
+          fi
+          PARENT=$(champ apres); P=$(branche_principale)
+          if [ -n "$PARENT" ] && [ "$(jq -r --arg a "$PARENT" '.tickets[$a].etat' "$REG")" = "livre" ]; then
+            BASE=$(jq -r --arg a "$PARENT" '.tickets[$a].branche' "$REG")
+          elif [ -z "$BASE" ]; then BASE=$P; fi
+          DEPUIS=$BASE; if ref_existe "refs/remotes/origin/$BASE"; then DEPUIS="origin/$BASE"; fi
+          if ref_existe "refs/heads/$BRANCHE"; then
+            SORTIE=$(git -C "$RACINE" worktree add "$DOSSIER" "$BRANCHE" 2>&1) || mourir "$SORTIE"; echo "REPRISE=branche locale existante"
+          elif ref_existe "refs/remotes/origin/$BRANCHE"; then
+            SORTIE=$(git -C "$RACINE" worktree add --track -b "$BRANCHE" "$DOSSIER" "origin/$BRANCHE" 2>&1) || mourir "$SORTIE"; echo "REPRISE=branche déjà poussée depuis une autre machine"
+          else
+            SORTIE=$(git -C "$RACINE" worktree add --no-track -b "$BRANCHE" "$DOSSIER" "$DEPUIS" 2>&1) || mourir "$SORTIE"
+          fi
+          NEUF=1
+        fi
+        ecrire --arg d "$DOSSIER" --arg b "$BRANCHE" --arg base "$BASE" --argjson p "$PORT_BASE" '
+          ([.tickets[] | select(.cle != $k and .dossier != null) | .port]) as $pris
+          | .tickets[$k] |= (. + {etat: "encours", dossier: $d, branche: $b, base: $base,
+              port: (.port // first(range(1; 1000) | $p + . * 10 | select(. as $x | $pris | index($x) | not))), demarre_le: (.demarre_le // $jour)})'
+        infos; liberer
+        if [ "${NEUF:-0}" = 1 ]; then
+          copier_locaux "$DOSSIER"
+          PREP=$(cfg '.worktrees.preparer')
+          if [ -n "$PREP" ]; then
+            JOURNAL="$ETAT/preparation-$CLE.log"
+            if (cd "$DOSSIER" && PORT=$(champ port) bash -c "$PREP") > "$JOURNAL" 2>&1 < /dev/null; then echo "PREPARATION=ok"
+            else echo "PREPARATION=échec (voir $JOURNAL)"; fi
+          fi
+        fi;;
+      livrer)
+        exige; [ "$(champ etat)" = "encours" ] || mourir "$CLE n'est pas en cours"
+        PR=""; [ "${1:-}" = "--pr" ] && PR=$(printf '%s' "${2:-}" | tr -d '#')
+        [[ "$PR" =~ ^[0-9]*$ ]] || mourir "numéro de PR invalide"
+        [ -z "$(git -C "$(champ dossier)" status --porcelain)" ] || mourir "$CLE a des changements non commités"
+        ecrire --arg pr "$PR" '.tickets[$k] |= (.etat = "livre" | if $pr != "" then .pr = ($pr | tonumber) else . end)'
+        echo "$CLE livré"; suivant;;
+      pr)
+        exige; N=${1#\#}; [[ "$N" =~ ^[0-9]+$ ]] || mourir "numéro de PR invalide"
+        ecrire --argjson n "$N" '.tickets[$k].pr = $n'; echo "$CLE : PR #$N";;
+      suspendre)
+        exige; [ "$(champ etat)" = "encours" ] || mourir "$CLE n'est pas en cours"
+        ecrire '.tickets[$k].etat = "suspendu"'; echo "$CLE suspendu"; suivant;;
+      reprendre)
+        exige; case "$(champ etat)" in livre|suspendu) ;; *) mourir "$CLE est « $(champ etat) »";; esac
+        ecrire '.tickets[$k].etat = "attente"'; suivant;;
+      fermer)
+        exige; D=$(champ dossier); B=$(champ branche)
+        [ "$(champ etat)" != "encours" ] || [ "${1:-}" = "--forcer" ] || mourir "$CLE est en cours : livre-le ou suspends-le d'abord"
+        if [ -n "$D" ] && [ -d "$D" ]; then
+          if [ "${1:-}" != "--forcer" ]; then
+            [ -z "$(git -C "$D" status --porcelain)" ] || mourir "$CLE a des changements non commités, rien n'a été supprimé"
+            if [ -n "$(git -C "$D" rev-list -n 1 HEAD --not --remotes)" ]; then
+              TETE=$(git -C "$D" rev-parse HEAD); PR=$(champ pr); MERGEE=""
+              [ -n "$PR" ] && [ -n "$DEPOT" ] && MERGEE=$(gh api "repos/$DEPOT/pulls/$PR" --jq 'if .merged then .head.sha else "" end' 2>/dev/null)
+              [ "$MERGEE" = "$TETE" ] || mourir "$CLE a des commits qui n'existent que sur cette machine, rien n'a été supprimé"
+            fi
+          fi
+          SORTIE=$(git -C "$RACINE" worktree remove --force "$D" 2>&1) || mourir "$SORTIE"
+          git -C "$RACINE" branch -D "$B" >/dev/null 2>&1 || true
+        fi
+        ecrire '.tickets[$k] |= (.etat = "termine" | .dossier = null)'; echo "$CLE fermé"; suivant;;
+    esac;;
+  *) aide; exit 1;;
+esac

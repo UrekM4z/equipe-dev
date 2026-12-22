@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Vérifie que l'équipe peut travailler sur ce projet et cette machine. Ne modifie rien, n'affiche aucun secret.
+set -uo pipefail
+KO=0
+ok()  { echo "✓ $*"; }
+non() { echo "✗ $*"; KO=1; }
+avis(){ echo "! $*"; }
+for o in git jq; do command -v $o >/dev/null && ok "$o" || non "$o manque (indispensable)"; done
+[ $KO = 0 ] || exit 1
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/commun.sh"
+charger_projet || { non "ce dossier n'est pas un dépôt git"; exit 1; }
+ok "projet : $CLE_PROJET ($RACINE)"
+git -C "$RACINE" rev-parse --verify --quiet HEAD >/dev/null && ok "au moins un commit" || non "dépôt sans commit : un worktree a besoin d'un premier commit"
+if [ ! -f "$CONF" ]; then non "pas de .claude/arene.json : lance /equipe-dev:configurer"
+elif ! jq empty "$CONF" 2>/dev/null; then non ".claude/arene.json n'est pas un JSON valide"
+else ok ".claude/arene.json"; fi
+if command -v gh >/dev/null; then
+  if [ -n "$DEPOT" ]; then
+    gh api "repos/$DEPOT" --jq .full_name >/dev/null 2>&1 && ok "GitHub : $DEPOT" || non "GitHub : $DEPOT inaccessible (gh auth login ?)"
+  else avis "pas de dépôt GitHub : ni PR ni veille GitHub"; fi
+else avis "gh manque : ni PR ni veille GitHub"; fi
+S=$(source_tickets)
+case "$S" in
+  jira)
+    [ -n "$(cfg .jira.site)" ] && [ -n "$(cfg .ronde.jql)" ] && ok "tickets : Jira" || non "Jira choisi, mais jira.site ou ronde.jql n'est pas rempli"
+    F="$ARENE/secrets.json"
+    if { [ -n "${JIRA_EMAIL:-}" ] && [ -n "${JIRA_API_TOKEN:-}" ]; } || { [ -f "$F" ] && jq -e '(.jira_email // "") != "" and (.jira_token // "<") != "" and ((.jira_token // "<") | contains("<") | not)' "$F" >/dev/null 2>&1; }; then ok "jeton Jira de la veille"
+    else avis "pas de jeton Jira : la veille ne verra pas les nouveaux tickets"; fi
+    [ -f "$F" ] && case "$(ls -l "$F" | cut -c5-10)" in ------) ;; *) avis "$F est lisible par d'autres : chmod 600";; esac;;
+  github) [ -n "$DEPOT" ] && ok "tickets : issues GitHub (label $(cfg .tickets.label))" || non "source « github », mais aucun dépôt GitHub";;
+  aucune) avis "aucune source de tickets : tu donnes le travail au Chef à la main";;
+  *) non "tickets.source inconnue : $S (jira, github ou aucune)";;
+esac
+[ -n "$(cfg .worktrees.preparer)" ] && ok "préparation d'un worktree : $(cfg .worktrees.preparer)" || avis "worktrees.preparer est vide : les dépendances ne seront pas installées dans chaque worktree"
+if [ -n "$(git -C "$RACINE" ls-files --others --ignored --exclude-standard -- '.env' '.env.*' '*/.env')" ] && [ ! -f "$RACINE/.worktreeinclude" ]; then
+  avis "un fichier .env existe mais il n'y a pas de .worktreeinclude : les worktrees ne l'auront pas"; fi
+[ -f "$ARENE/machine.json" ] && ok "horaires de la machine" || avis "pas de machine.json : la veille tourne 24 h/24"
+command -v npx >/dev/null && ok "npx (Playwright)" || avis "npx manque : pas de vérification dans le navigateur"
+exit $KO

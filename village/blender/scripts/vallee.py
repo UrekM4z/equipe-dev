@@ -1,0 +1,316 @@
+# Village au creux d'une montagne ronde : un seul décor (prairie, chemins, cirque de montagnes) avec les 5 bâtiments posés dessus.
+# Usage : python vallee.py <dossier_sortie> [largeur] [echantillons]
+# Sorties : vallee.png (fond du village) et vallee.json (positions écran des bâtiments, chemins et effets, en px pour 1080x780).
+import bpy, math, random, sys, os, json
+from mathutils import Vector, noise
+from bpy_extras.object_utils import world_to_camera_view
+ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, ICI)
+import lib
+OUT = sys.argv[1]; RES = int(sys.argv[2]) if len(sys.argv) > 2 else 1620; SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 32
+W, H = 1080, 780                      # taille de la scène dans le village (px)
+ORTHO = 66.0                          # largeur vue (unités) -> 1080/66 ≈ 16.4 px par unité
+CIBLE = (0.0, 6.0)                    # (u, v) visé par la caméra
+
+random.seed(7)
+bpy.ops.wm.read_factory_settings(use_empty=True)
+lib.base_mats()
+
+def monde(u, v, z=0.0):               # u = droite écran, v = vers le fond
+    return Vector(((u - v) / math.sqrt(2), (u + v) / math.sqrt(2), z))
+
+# --- Disposition (u, v) : parcours de gauche à droite ---
+BAT = {'chateau': (-21, -3.5), 'forge': (-6.5, 11.5), 'arbre': (-9.5, -18.5), 'arene': (2.5, -3.0), 'marche': (16.5, -4.0)}
+PORTE = (25.0, 4.5)                 # bouche de la grotte « Livré »
+_rg = math.radians(float(os.environ.get('GROTTE_ROT', 12)))
+FACE = ((math.sin(_rg) - math.cos(_rg)) / math.sqrt(2), (-math.sin(_rg) - math.cos(_rg)) / math.sqrt(2))   # direction (u, v) vers laquelle regarde l'entrée
+PIC1 = float(os.environ.get('PIC1', 6.9)); PIC2 = float(os.environ.get('PIC2', 5.0))
+CENTRE = (1.0, -3.0); RAYON = 28.5     # cuvette ronde                     # sortie « Livré »
+
+# --- Terrain : fond plat enneigé, grande montagne derrière, crêtes sur les côtés ---
+def sstep(a, b, x):
+    t = max(0.0, min(1.0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
+def ride(x, y, z, f):                  # bruit « en arêtes » (crêtes nettes)
+    return 1 - abs(noise.noise(Vector((x * f, y * f, z))))
+def hauteur(u, v):
+    du, dv = u - CENTRE[0], v - CENTRE[1]; r = math.hypot(du, dv); th = math.atan2(dv, du)
+    R = RAYON + 1.5 * noise.noise(Vector((math.cos(th) * 2, math.sin(th) * 2, .7)))
+    fond = sstep(-.3, .85, math.sin(th))                                   # 1 au fond, 0 devant
+    c, s_ = math.cos(th), math.sin(th)
+    arete = .55 * ride(c, s_, 4.2, 3.1) ** 2 + .3 * ride(c, s_, 1.3, 7.0) ** 2 + .15 * ride(c, s_, 8.8, 15.0)
+    pics = PIC1 * math.exp(-((th - 1.9) / .17) ** 2) + PIC2 * math.exp(-((th - 1.2) / .15) ** 2) + 2.6 * math.exp(-((th - .75) / .12) ** 2) + 2.2 * math.exp(-((th - 2.45) / .12) ** 2)
+    hmax = 1.8 + 1.3 * fond + 2.4 * fond * arete + fond * pics * (.75 + .5 * arete)   # grand pic à gauche, second à droite (comme la photo de référence)
+    h = sstep(R - 2, R + 4.5, r) ** 1.2 * hmax
+    pente = sstep(R - 1, R + 3, r)
+    h += pente * (1.0 * noise.noise(Vector((u * .16, v * .16, 5.0))) + .45 * noise.noise(Vector((u * .45, v * .45, 9.0))) + .2 * noise.noise(Vector((u * 1.1, v * 1.1, 3.0))))
+    h += pente * fond * 2.4 * (ride(u, v, 6.0, .2) ** 3 - .3) + pente * .8 * (ride(u, v, 2.0, .55) ** 2 - .4)            # ravines et arêtes sur la face de la montagne
+    h -= (h + 25) * sstep(R + 5, R + 10, r) * fond                         # derrière la crête : le ciel
+    h += .08 * noise.noise(Vector((u * .25, v * .25, 2.0)))
+    cl = sstep(4.5, 9.0, math.hypot(u - PORTE[0] - FACE[0] * 3.5, v - PORTE[1] - FACE[1] * 3.5))   # clairière devant la grotte
+    return h * cl + min(h, .05) * (1 - cl)
+
+N_U, N_V, PAS = 112, 106, 1.0       # facettes d'environ 1 unité : même style low-poly que les bâtiments
+U0, V0 = -55.0, -56.0
+verts = []; faces = []; rj = random.Random(11)
+for j in range(N_V + 1):
+    for i in range(N_U + 1):
+        u = U0 + i * PAS; v = V0 + j * PAS
+        if 0 < i < N_U and 0 < j < N_V: u += rj.uniform(-.3, .3); v += rj.uniform(-.3, .3)
+        verts.append(monde(u, v, hauteur(u, v)))
+for j in range(N_V):
+    for i in range(N_U):
+        a = j * (N_U + 1) + i; b, c, d = a + 1, a + N_U + 2, a + N_U + 1
+        if (i + j) % 2: faces += [(a, b, c), (a, c, d)]
+        else: faces += [(a, b, d), (b, c, d)]
+me = bpy.data.meshes.new('sol'); me.from_pydata(verts, [], faces); me.update()
+sol = bpy.data.objects.new('sol', me); bpy.context.collection.objects.link(sol)
+for p in me.polygons: p.use_smooth = False
+
+# matériau du sol : herbe sur le plat, roche (nuancée) sur les pentes, neige sur les sommets
+m = bpy.data.materials.new('terrain'); m.use_nodes = True; nt = m.node_tree; N = nt.nodes; L = nt.links
+bsdf = N['Principled BSDF']; bsdf.inputs['Roughness'].default_value = .9
+geo = N.new('ShaderNodeNewGeometry'); sep = N.new('ShaderNodeSeparateXYZ'); L.new(geo.outputs['Normal'], sep.inputs[0])
+pos = N.new('ShaderNodeSeparateXYZ'); L.new(geo.outputs['Position'], pos.inputs[0])
+def rampe2(entree, a, ca, b, cb):
+    r = N.new('ShaderNodeValToRGB'); L.new(entree, r.inputs[0])
+    r.color_ramp.elements[0].position = a; r.color_ramp.elements[0].color = (*lib.hx(ca), 1)
+    r.color_ramp.elements[1].position = b; r.color_ramp.elements[1].color = (*lib.hx(cb), 1); return r
+tr = N.new('ShaderNodeTexNoise'); tr.inputs['Scale'].default_value = 1.1; tr.inputs['Detail'].default_value = 8
+roche0 = rampe2(tr.outputs['Fac'], .3, '#6f675e', .7, '#c4baac')                       # roche nuancée
+wv = N.new('ShaderNodeTexWave'); wv.wave_type = 'BANDS'; wv.bands_direction = 'Z'; wv.inputs['Scale'].default_value = .9
+wv.inputs['Distortion'].default_value = 6; wv.inputs['Detail'].default_value = 3
+strates = rampe2(wv.outputs['Fac'], .2, '#4a443d', .8, '#ffffff')
+roche = N.new('ShaderNodeMix'); roche.data_type = 'RGBA'; roche.blend_type = 'MULTIPLY'; roche.inputs['Factor'].default_value = .3
+L.new(roche0.outputs['Color'], roche.inputs[6]); L.new(strates.outputs['Color'], roche.inputs[7])
+herbe_t = N.new('ShaderNodeTexNoise'); herbe_t.inputs['Scale'].default_value = .5
+herbe = rampe2(herbe_t.outputs['Fac'], .35, '#6f9452', .65, '#8aad63')
+pente_f = rampe2(sep.outputs['Z'], .66, '#000000', .82, '#ffffff')                       # 0 = pente, 1 = plat
+m1 = N.new('ShaderNodeMix'); m1.data_type = 'RGBA'
+L.new(pente_f.outputs['Color'], m1.inputs['Factor']); L.new(roche.outputs[2], m1.inputs[6]); L.new(herbe.outputs['Color'], m1.inputs[7])
+# neige au-dessus de ~4,6 (bord irrégulier)
+bn = N.new('ShaderNodeTexNoise'); bn.inputs['Scale'].default_value = 1.4
+add = N.new('ShaderNodeMath'); add.operation = 'MULTIPLY_ADD'; add.inputs[1].default_value = .9
+L.new(bn.outputs['Fac'], add.inputs[0]); L.new(pos.outputs['Z'], add.inputs[2])
+neige_h = N.new('ShaderNodeMapRange'); L.new(add.outputs['Value'], neige_h.inputs['Value'])
+neige_h.inputs['From Min'].default_value = 8.0; neige_h.inputs['From Max'].default_value = 8.2
+neige_z = N.new('ShaderNodeMapRange'); L.new(add.outputs['Value'], neige_z.inputs['Value'])
+neige_z.inputs['From Min'].default_value = 5.2; neige_z.inputs['From Max'].default_value = 5.4
+neige_n = N.new('ShaderNodeMapRange'); L.new(sep.outputs['Z'], neige_n.inputs['Value'])
+neige_n.inputs['From Min'].default_value = .5; neige_n.inputs['From Max'].default_value = .56
+nn = N.new('ShaderNodeMath'); nn.operation = 'MULTIPLY'; L.new(neige_z.outputs['Result'], nn.inputs[0]); L.new(neige_n.outputs['Result'], nn.inputs[1])
+neige = N.new('ShaderNodeMath'); neige.operation = 'MAXIMUM'; L.new(nn.outputs[0], neige.inputs[0]); L.new(neige_h.outputs['Result'], neige.inputs[1])
+m2 = N.new('ShaderNodeMix'); m2.data_type = 'RGBA'
+L.new(neige.outputs[0], m2.inputs['Factor']); L.new(m1.outputs[2], m2.inputs[6]); m2.inputs[7].default_value = (*lib.hx('#f3f6fb'), 1)
+L.new(m2.outputs[2], bsdf.inputs['Base Color'])
+bump = N.new('ShaderNodeBump'); bt = N.new('ShaderNodeTexNoise'); bt.inputs['Scale'].default_value = 2.5; bt.inputs['Detail'].default_value = 8
+bump.inputs['Strength'].default_value = .08; L.new(bt.outputs['Fac'], bump.inputs['Height']); L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+sol.data.materials.append(m)
+
+# --- Chemins : rubans plats (courbes) ---
+lib.mat('chemin', '#8d7f6b', rough=.95); lib.mat('pave', '#a59a88', rough=.9)
+def via(a, b, pli=1.5):                # chemin doux de a à b
+    du, dv = b[0] - a[0], b[1] - a[1]; n = math.hypot(du, dv) or 1; pu, pv = -dv / n * pli, du / n * pli
+    return [a, (a[0] + du * .35 + pu, a[1] + dv * .35 + pv), (a[0] + du * .68 + pu, a[1] + dv * .68 + pv), b]
+ROUTES = {
+    'c-f': via(BAT['chateau'], BAT['forge'], -1.5), 'c-a': via(BAT['chateau'], BAT['arbre'], 1.5),
+    'f-r': via(BAT['forge'], BAT['arene'], -1.5), 'a-r': via(BAT['arbre'], BAT['arene'], 1.5),
+    'r-m': via(BAT['arene'], BAT['marche'], 1.0),
+    'm-d': [BAT['marche'], (BAT['marche'][0] + 3.0, BAT['marche'][1] + 3.0), (PORTE[0] + FACE[0] * 4.5, PORTE[1] + FACE[1] * 4.5), (PORTE[0] + FACE[0] * .3, PORTE[1] + FACE[1] * .3)],
+}
+def lisse(pts, n=16):                  # Catmull-Rom en (u, v), puis chaque point posé sur le sol
+    P = [pts[0]] + list(pts) + [pts[-1]]; res = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+        for k in range(n):
+            t = k / n; t2 = t * t; t3 = t2 * t
+            res.append(tuple(.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3) for j in (0, 1)))
+    res.append(tuple(pts[-1])); return res
+POINTS = {}
+def ruban(nom, pts, larg=1.7):
+    pl = lisse(pts); POINTS[nom] = pl
+    cu = bpy.data.curves.new(nom, 'CURVE'); cu.dimensions = '3D'
+    sp = cu.splines.new('POLY'); sp.points.add(len(pl) - 1)
+    for q, (u, v) in zip(sp.points, pl): q.co = (*monde(u, v, hauteur(u, v) + .18), 1)
+    o = bpy.data.objects.new(nom, cu); bpy.context.collection.objects.link(o)
+    prof = bpy.data.curves.new(nom + '_p', 'CURVE'); s2 = prof.splines.new('POLY'); s2.points.add(1)
+    s2.points[0].co = (-larg / 2, 0, 0, 1); s2.points[1].co = (larg / 2, 0, 0, 1)
+    po = bpy.data.objects.new(nom + '_p', prof); bpy.context.collection.objects.link(po); po.hide_render = True
+    cu.bevel_mode = 'OBJECT'; cu.bevel_object = po; cu.twist_mode = 'Z_UP'
+    o.data.materials.append(lib.M['chemin']); return o
+for k, pts in ROUTES.items(): ruban(k, pts, 1.9 if k != 'entree' else 1.5)
+
+# --- Bâtiments : on rejoue chaque script sans son île ni son rendu ---
+def neutre(*a, **k): pass
+lib.plateau = neutre; lib.render = neutre; lib.reset = lambda seed=3: random.seed(seed)
+def poser(nom, u, v):
+    avant = set(bpy.data.objects)
+    src = open(os.path.join(ICI, nom + '.py'), encoding='utf-8').read()
+    if nom == 'chateau':
+        src = src.replace('bpy.ops.wm.read_factory_settings(use_empty=True)', '')
+        a = src.index('# terrain'); b = src.index('# curtain walls'); src = src[:a] + src[b:]
+        src = src[:src.index('# camera iso ortho')]
+    g = {'__name__': '__bat__', '__file__': os.path.join(ICI, nom + '.py')}
+    argv = sys.argv; sys.argv = ['x', OUT]
+    exec(compile(src, nom, 'exec'), g); sys.argv = argv
+    vide = bpy.data.objects.new('bat_' + nom, None); bpy.context.collection.objects.link(vide)
+    for o in set(bpy.data.objects) - avant - {vide}:
+        if o.parent is None: o.parent = vide
+    for o in list(vide.children):                                          # pas de neige
+        mats = [m.material.name for m in o.material_slots if m.material]
+        if mats and all(n.startswith('snow') for n in mats): bpy.data.objects.remove(o)
+    vide.location = monde(u, v, hauteur(u, v) - .14)
+    return vide
+for k, (u, v) in BAT.items(): poser(k, u, v)
+
+# --- Grotte « Livré » : entrée au bout du chemin, la masse rocheuse rentre dans le flanc de la montagne ---
+import grotte2
+GROTTE_ROT = math.radians(float(os.environ.get('GROTTE_ROT', 12)))   # 45° = entrée face caméra ; moins = tournée vers la gauche
+GROTTE_ECH = float(os.environ.get('GROTTE_ECH', 1.0))
+etat = random.getstate()
+objs_g = grotte2.construire(sol=False, sapins=False)
+random.setstate(etat)
+MAINS = set(grotte2.MAINS)
+for o in list(MAINS):                                                    # enfants compris
+    MAINS |= set(o.children_recursive)
+grotte = bpy.data.objects.new('grotte', None); bpy.context.collection.objects.link(grotte)
+for o in objs_g:
+    if o.parent is None: o.parent = grotte
+grotte.rotation_euler[2] = GROTTE_ROT; grotte.scale = (GROTTE_ECH,) * 3
+bouche = Vector((0, -1.9 * GROTTE_ECH, 0)); bouche.rotate(grotte.rotation_euler)
+pu, pv = PORTE
+grotte.location = monde(pu, pv, hauteur(pu, pv) - .1) - bouche
+for o in MAINS: o.hide_render = True                                     # les ombres animées sont rendues à part (calque)
+
+# --- Décor : sapins, rochers, lanternes le long des chemins ---
+def pres_chemin(u, v, d):
+    for pts in ROUTES.values():
+        for (a, b) in zip(pts, pts[1:]):
+            for t in [i / 8 for i in range(9)]:
+                x = a[0] + (b[0] - a[0]) * t; y = a[1] + (b[1] - a[1]) * t
+                if (u - x) ** 2 + (v - y) ** 2 < d * d: return True
+    return False
+def pres_bat(u, v, d):
+    return any((u - x) ** 2 + (v - y) ** 2 < d * d for x, y in list(BAT.values()) + [PORTE])
+def modele_sapin():
+    avant = set(bpy.data.objects)
+    lib.cyl((0, 0, -.1), .12, .45, 'wood', 6, 0)
+    for (r, h, zz) in [(.7, 1.0, .35), (.55, .9, .85), (.38, .8, 1.3)]: lib.cone((0, 0, zz), r, h, 'leaf', 7)
+    nouv = list(set(bpy.data.objects) - avant)
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in nouv: o.select_set(True)
+    bpy.context.view_layer.objects.active = nouv[0]; bpy.ops.object.join()
+    t = bpy.context.object; t.name = 'sapin_modele'
+    from mathutils import Matrix                                          # origine au pied du tronc, quel que soit l'objet actif
+    t.data.transform(Matrix.Translation(t.location)); t.location = (0, 0, -500); return t
+MODELE = modele_sapin()
+def sapin(u, v, s):
+    o = MODELE.copy(); bpy.context.collection.objects.link(o)
+    o.location = monde(u, v, hauteur(u, v)); o.scale = (s, s, s * random.uniform(.95, 1.25)); o.rotation_euler[2] = random.uniform(0, 6.3)
+n = 0; essais = 0
+while n < 900 and essais < 90000:      # forêts serrées sur le bas des pentes, le fond du village reste dégagé
+    essais += 1
+    u = random.uniform(-46, 46); v = random.uniform(-42, 40)
+    h = hauteur(u, v); du, dv = u - CENTRE[0], v - CENTRE[1]; r = math.hypot(du, dv)
+    if h > 5.0 or h < -1 or pres_bat(u, v, 7.5) or pres_chemin(u, v, 2.4): continue
+    if r < RAYON - 1.5:
+        if random.random() < .985: continue
+    elif dv < -8 and random.random() < .45: continue                    # devant : un peu moins dense pour garder la lisibilité
+    sapin(u, v, random.uniform(1.0, 1.6)); n += 1
+print("sapins", n, essais)
+lib.mat('lanterne', '#ffcf6b', emit='#ffb347', strength=8)
+for k in ('c-f', 'c-a', 'f-r', 'a-r', 'r-m', 'm-d'):
+    pts = ROUTES[k]; a, b = pts[1], pts[2]
+    if k in ('f-r', 'a-r'): continue
+    for (u, v) in (a,):
+        uu, vv = u + 1.3, v - 1.3
+        p = monde(uu, vv, hauteur(uu, vv))
+        lib.cyl((p.x, p.y, p.z), .06, 1.3, 'wood', 6, 0); lib.box((p.x, p.y, p.z + 1.45), (.28, .28, .3), 'lanterne', 0)
+
+# --- Brume et nuages : blocs low-poly blancs, à moitié transparents ---
+mb = bpy.data.materials.new('brume'); mb.use_nodes = True; pb = mb.node_tree.nodes['Principled BSDF']
+pb.inputs['Base Color'].default_value = (*lib.hx('#f4f7fb'), 1); pb.inputs['Roughness'].default_value = 1
+pb.inputs['Alpha'].default_value = .72; pb.inputs['Emission Color'].default_value = (*lib.hx('#ffffff'), 1); pb.inputs['Emission Strength'].default_value = .25
+rb = random.Random(5)
+def nuage(u, v, z, taille, nb=5):
+    for k in range(nb):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=taille * rb.uniform(.6, 1.0),
+            location=monde(u + rb.uniform(-1.6, 1.6) * taille, v + rb.uniform(-.8, .8) * taille, z + rb.uniform(-.2, .3) * taille))
+        o = bpy.context.object; o.scale = (1.6, 1.6, .7); o.rotation_euler = (rb.uniform(0, 1), rb.uniform(0, 1), rb.uniform(0, 6))
+        o.data.materials.append(mb)
+for th in (.6, 1.0, 1.55, 2.2, 2.65):    # brume au pied des pics, au-dessus des forêts
+    rr = RAYON + 3.2; u = CENTRE[0] + rr * math.cos(th); v = CENTRE[1] + rr * math.sin(th)
+    nuage(u, v, hauteur(u, v) + .2, 1.7, 4)
+for (th, rr, z, t) in ((.15, RAYON + 16, 9.0, 2.4), (3.0, RAYON + 15, 10.0, 2.2), (1.55, RAYON + 22, 16.0, 2.0)):  # nuages derrière les sommets
+    nuage(CENTRE[0] + rr * math.cos(th), CENTRE[1] + rr * math.sin(th), z, t, 6)
+
+# --- Caméra, lumière, ciel ---
+sc = bpy.context.scene
+bpy.ops.object.camera_add(rotation=(math.radians(58), 0, math.radians(45)))
+cam = bpy.context.object; cam.data.type = 'ORTHO'; cam.data.ortho_scale = ORTHO; sc.camera = cam
+cam.rotation_euler = (math.radians(58), 0, math.radians(45)); bpy.context.view_layer.update()
+fwd = cam.rotation_euler.to_matrix() @ Vector((0, 0, -1))
+cam.location = monde(*CIBLE, 0) - fwd * 120
+cam.data.clip_end = 500
+bpy.ops.object.light_add(type='SUN', rotation=(math.radians(55), math.radians(12), math.radians(-35)))
+s = bpy.context.object; s.data.energy = 3.0; s.data.angle = math.radians(6); s.data.color = (1, .9, .78)
+w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; bg = w.node_tree.nodes['Background']
+bg.inputs[0].default_value = (.32, .4, .62, 1); bg.inputs[1].default_value = .55
+WN = w.node_tree.nodes; WL = w.node_tree.links
+tc = WN.new('ShaderNodeTexCoord'); sw = WN.new('ShaderNodeSeparateXYZ'); WL.new(tc.outputs['Window'], sw.inputs[0])
+cr = WN.new('ShaderNodeValToRGB'); WL.new(sw.outputs['Y'], cr.inputs[0])
+cr.color_ramp.elements[0].position = .55; cr.color_ramp.elements[0].color = (*lib.hx('#d6e2f1'), 1)
+cr.color_ramp.elements[1].position = 1.0; cr.color_ramp.elements[1].color = (*lib.hx('#4a78c0'), 1)
+ciel = WN.new('ShaderNodeBackground'); WL.new(cr.outputs['Color'], ciel.inputs['Color']); ciel.inputs['Strength'].default_value = 1.0
+lp = WN.new('ShaderNodeLightPath'); mx = WN.new('ShaderNodeMixShader')
+WL.new(lp.outputs['Is Camera Ray'], mx.inputs[0]); WL.new(bg.outputs[0], mx.inputs[1]); WL.new(ciel.outputs[0], mx.inputs[2])
+WL.new(mx.outputs[0], WN['World Output'].inputs['Surface'])
+sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = SPP; sc.cycles.use_denoising = True
+sc.render.resolution_x = RES; sc.render.resolution_y = round(RES * H / W); sc.render.film_transparent = False
+sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
+
+# --- Positions écran pour le village (px dans 1080x780) ---
+bpy.context.view_layer.update()
+def ecran(p):
+    c = world_to_camera_view(sc, cam, p); return [round(c.x * W, 1), round((1 - c.y) * H, 1)]
+def local(nom, x, y, z):
+    u, v = BAT[nom]; return ecran(monde(u, v, hauteur(u, v) - .14) + Vector((x, y, z)))
+def courbe(nom):
+    return [ecran(monde(u, v, hauteur(u, v) + .1)) for (u, v) in POINTS[nom][::2]] + [ecran(monde(*POINTS[nom][-1], hauteur(*POINTS[nom][-1]) + .1))]
+random.seed(4)
+data = {'taille': [W, H], 'batiments': {k: local(k, 0, 0, .14) for k in BAT}, 'porte': ecran(monde(*PORTE, hauteur(*PORTE))),
+        'routes': {k: courbe(k) for k in ROUTES},
+        'effets': {'forge_fumee': local('forge', 2.1, 1.0, 7.0), 'forge_feu': local('forge', 2.65, -.45, 1.15),
+                   'arbre_halo': local('arbre', 0, .6, 5), 'arbre_lucioles': [local('arbre', r * math.cos(a), .6 + r * math.sin(a), z) for a, r, z in [(random.uniform(0, 6.28), random.uniform(1.6, 2.8), random.uniform(3.6, 7)) for _ in range(8)]],
+                   'arene_torches': [local('arene', tx, -4.7, 1.65) for tx in (-.9, .9)], 'marche_fontaine': local('marche', 0, .3, 1.9),
+                   'chateau_fenetres': [local('chateau', wx, .4 - 1.35, wz) for wx, wz in [(0, 1.6), (-.6, 1.6), (.6, 1.6), (0, 3.2), (-.6, 3.2), (.6, 3.2)]]},
+        'px_par_unite': round(W / ORTHO, 2)}
+json.dump(data, open(os.path.join(OUT, 'vallee.json'), 'w'), indent=1)
+sc.render.filepath = os.path.join(OUT, 'vallee.png'); bpy.ops.render.render(write_still=True)
+
+# --- Calque des ombres de la grotte : NB images, fond transparent, le reste du décor en « holdout » (il cache les bras) ---
+if os.environ.get('SANS_OMBRES') != '1':
+    for o in bpy.data.objects:
+        if o in MAINS: o.hide_render = False
+        elif o.type in ('MESH', 'CURVE'): o.is_holdout = True
+    sc.render.film_transparent = True
+    x0 = y0 = 1e9; x1 = y1 = -1e9
+    for f in range(1, grotte2.NB + 1):
+        sc.frame_set(f); dg = bpy.context.evaluated_depsgraph_get()
+        for o in MAINS:
+            if o.type not in ('MESH', 'CURVE'): continue
+            e = o.evaluated_get(dg); me = e.to_mesh()
+            for v in me.vertices:
+                x, y = ecran(e.matrix_world @ v.co); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            e.to_mesh_clear()
+    x0 = max(0, math.floor(x0 - 6)); y0 = max(0, math.floor(y0 - 6)); x1 = min(W, math.ceil(x1 + 6)); y1 = min(H, math.ceil(y1 + 6))
+    sc.render.use_border = True; sc.render.use_crop_to_border = True
+    sc.render.border_min_x = x0 / W; sc.render.border_max_x = x1 / W; sc.render.border_min_y = 1 - y1 / H; sc.render.border_max_y = 1 - y0 / H
+    os.makedirs(os.path.join(OUT, 'ombres'), exist_ok=True)
+    for f in range(1, grotte2.NB + 1):
+        sc.frame_set(f); sc.render.filepath = os.path.join(OUT, 'ombres', f'ombre_{f:02d}.png'); bpy.ops.render.render(write_still=True)
+    data['grotte'] = {'bouche': ecran(monde(*PORTE, hauteur(*PORTE))), 'calque': [x0, y0, x1 - x0, y1 - y0], 'images': grotte2.NB,
+                      'fichier': 'grotte_ombres.png (bande horizontale, une image par case)'}
+    json.dump(data, open(os.path.join(OUT, 'vallee.json'), 'w'), indent=1)
+    import subprocess
+    imgs = [os.path.join(OUT, 'ombres', f'ombre_{f:02d}.png') for f in range(1, grotte2.NB + 1)]
+    subprocess.run(['convert', *imgs, '-background', 'none', '+append', os.path.join(OUT, 'grotte_ombres.png')], check=True)
+print('ok', data['batiments'], data.get('grotte'))

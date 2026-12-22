@@ -1,0 +1,8 @@
+[
+  {
+    "name": "veille",
+    "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/veille.sh",
+    "description": "Veille du Chef : nouveautés Jira et GitHub (script sans IA)",
+    "when": "on-skill-invoke:service"
+  }
+]

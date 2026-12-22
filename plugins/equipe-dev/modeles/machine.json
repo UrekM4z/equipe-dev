@@ -1,0 +1,5 @@
+{
+  "profil": "Travail",
+  "horaires": { "jours": [1,2,3,4,5], "de": "09:00", "a": "18:00" },
+  "_exemple_maison": { "profil": "Maison", "horaires": { "jours": [6,0], "de": "10:00", "a": "20:00" } }
+}

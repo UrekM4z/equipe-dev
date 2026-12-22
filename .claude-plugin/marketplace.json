@@ -1,0 +1,12 @@
+{
+  "name": "urek-dev",
+  "description": "Une équipe d'agents de développement pour Claude Code, qui s'adapte à chaque projet",
+  "owner": { "name": "Urek" },
+  "plugins": [
+    {
+      "name": "equipe-dev",
+      "source": "./plugins/equipe-dev",
+      "description": "Chef, lead, backend, frontend, testeur et reviewer, avec un worktree par ticket"
+    }
+  ]
+}
