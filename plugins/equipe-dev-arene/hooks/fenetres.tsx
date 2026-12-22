@@ -1,7 +1,7 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Demande, Fenetre, Fils, Message, Onglet, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
+import type { Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
 import { CLAIR, DOUX } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
@@ -10,6 +10,7 @@ import { dessinFil } from './fil'
 import { bord, panneau, portrait } from './verre'
 import type { Verre } from './verre'
 import { enRoute, etapes, suiviDe } from './trajets'
+import { BADGES, NIVEAU_MAX, PLAFOND_JOUR, badgesDe, jourDe, milliers, niveauDe, titreDe, xpDuJour, xpPour } from './jeu'
 import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
@@ -42,18 +43,18 @@ const heure = (ms: number) => {
 
 /** Les pages de chaque personnage ; la première s'ouvre par défaut. */
 const ONGLETS: Record<Role, [Onglet, string][]> = {
-  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet']],
-  frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier']],
-  backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier']],
-  testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion']],
-  reviewer: [['prs', '🔎 PR'], ['discussion', '💬 Discussion']],
+  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet'], ['fiche', '⭐ Fiche']],
+  frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier'], ['fiche', '⭐ Fiche']],
+  backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier'], ['fiche', '⭐ Fiche']],
+  testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion'], ['fiche', '⭐ Fiche']],
+  reviewer: [['prs', '🔎 PR'], ['discussion', '💬 Discussion'], ['fiche', '⭐ Fiche']],
 }
 
 export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
   type: 'agent', role, onglet: sujet ? 'discussion' : (ONGLETS[role][0]?.[0] ?? 'discussion'), ...(sujet ? { sujet } : {}),
 })
 
-export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; trafic: Trafic; maintenant: number }
+export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; trafic: Trafic; profil: Profil; maintenant: number }
 
 export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
   return f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
@@ -82,11 +83,12 @@ const MARQUES: Record<Tache['etat'], string> = { faite: '✅', encours: '▶', a
 
 function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
   const { Box, Button } = o
-  const { nom, lieu, emoji } = ROLES[f.role]
+  const { nom, emoji } = ROLES[f.role]
+  const niveau = niveauDe(d.profil.agents[f.role].xp)
   const actifs = Object.values(d.v.actifs).filter(a => a.role === f.role)
   const dernier = actifs[actifs.length - 1]
   const repos = f.role === 'lead' ? 'conversation principale' : 'au repos'
-  const detail = `${lieu} · ${dernier ? couper(etapesDe(dernier), 60) : repos}`
+  const detail = `${titreDe(f.role, niveau).titre} · niv. ${niveau} · ${dernier ? couper(etapesDe(dernier), 60) : repos}`
   const pastille = d.projet.veille?.active && !d.projet.pause ? ' 🟢' : ' ⚪'
   const { demande, ...suite } = f
   const page = () => {
@@ -96,6 +98,7 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
     if (f.onglet === 'tests') return pageTests(o, f, d, g)
     if (f.onglet === 'veille') return pageVeille(o, d.projet, g)
     if (f.onglet === 'projet') return pageProjet(o, d.projet)
+    if (f.onglet === 'fiche') return pageFiche(o, f.role, d)
     return discussion(o, f, d, g)
   }
   return cadre(o, o.v.images ? nom : `${emoji} ${nom}`, detail, g, (
@@ -110,6 +113,36 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
       <Box flexDirection="column" padding={1} {...bord(o.v.creux, o.v.bordDoux)}>{page()}</Box>
     </Box>
   ), f.role)
+}
+
+function pageFiche({ Box, Text, Progress }: Outils, role: Role, d: Donnees) {
+  const f = d.profil.agents[role]
+  const niveau = niveauDe(f.xp)
+  const titre = titreDe(role, niveau)
+  const jour = xpDuJour(f, jourDe(d.maintenant))
+  const [bas, haut] = [xpPour(niveau), xpPour(niveau + 1)]
+  const possibles = badgesDe(role)
+  const plusieurs = (x: number) => (x > 1 ? 's' : '')
+  const faits = [
+    `${f.missions} mission${plusieurs(f.missions)}`, `${f.echecs} échec${plusieurs(f.echecs)}`, `série de ${f.serie}`,
+    ...(role === 'testeur' ? [`${f.tests} lancement${plusieurs(f.tests)} de tests`] : []),
+    ...(role === 'reviewer' ? [`${f.bloquants} BLOQUANT trouvé${plusieurs(f.bloquants)}`] : []),
+  ]
+  return (
+    <Box flexDirection="column" gap={0.5}>
+      <Text color={titre.couleur || CLAIR} weight="semibold">{titre.objet} {titre.complet} · niveau {niveau}</Text>
+      {niveau < NIVEAU_MAX
+        ? <Progress label={`Vers le niveau ${niveau + 1}`} value={f.xp - bas} max={haut - bas} valueText={`${milliers(f.xp)} / ${milliers(haut)} XP`} color={ROLES[role].couleur} />
+        : <Text color={DOUX}>{milliers(f.xp)} XP · niveau maximum</Text>}
+      <Text color={DOUX} size="footnote">Aujourd’hui : {jour} / {PLAFOND_JOUR} XP{jour >= PLAFOND_JOUR ? ' · 🌙 repos mérité' : ''}</Text>
+      <Text color={DOUX} size="footnote">{faits.join(' · ')}</Text>
+      <Text color={CLAIR} weight="semibold">Badges · {f.badges.filter(b => BADGES.some(x => x.id === b)).length}/{possibles.length}</Text>
+      {possibles.map(b => {
+        const gagne = f.badges.includes(b.id)
+        return <Text color={gagne ? '#fde68a' : DOUX} size="footnote">{gagne ? b.emoji : '🔒'} {b.nom}{gagne ? '' : ` · ${b.condition}`}</Text>
+      })}
+    </Box>
+  )
 }
 
 function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {

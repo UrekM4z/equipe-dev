@@ -1,14 +1,15 @@
 // Le village en SVG, dans le cadre 1080 × 780 de maquette/village.html.
 // Deux dessins superposés : le décor, qui ne change jamais, et la vie du village, redessinée à chaque événement.
-import type { Role, Village } from '../types'
+import type { Profil, Role, Village } from '../types'
 import { ROLES, compter, couper, etapesDe, fraction, lignesAgents, livres } from './etat'
 import type { LigneAgent } from './etat'
+import { niveauDe, titreDe } from './jeu'
 
 /** Limite du moteur pour un dessin SVG. */
 export const MAX_SVG = 131072
 
 /** Position du bâtiment, puis étiquette dessous : milieu et bord haut. Celle du Forgeron finit à gauche de la forge (`droite`, `bas`), pour laisser voir les rails. */
-const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number } | { x: number; y: number; droite: number; bas: number }> = {
+export const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number } | { x: number; y: number; droite: number; bas: number }> = {
   lead: { x: 196, y: 472, ex: 199, ey: 533 },
   frontend: { x: 434, y: 342, droite: 366, bas: 318 },
   backend: { x: 385, y: 603, ex: 389, ey: 663 },
@@ -52,13 +53,15 @@ function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites:
 }
 
 /** L'étiquette d'un agent. `k` grossit le texte quand le panneau est étroit. */
-function etiquette(l: LigneAgent, k: number, compact: boolean): string {
+function etiquette(l: LigneAgent, k: number, compact: boolean, xp: number): string {
+  const niveau = niveauDe(xp)
+  const titre = titreDe(l.role, niveau)
   const { nom, couleur } = ROLES[l.role]
   const place = PLACES[l.role]
   const t = 11 * k
   const occupe = l.actifs.length > 0
   const lignes: { s: string; plus: string; barre?: { faites: number; total: number } }[] = [
-    { s: nom, plus: 'fill="#fff" font-weight="700"' },
+    { s: compact ? `${nom} ⭐${niveau}` : `${nom} · ${titre.titre} · niv. ${niveau} ${titre.objet}`, plus: 'fill="#fff" font-weight="700"' },
   ]
   if (!occupe) lignes.push({ s: '💤 au repos', plus: 'fill="#c9d6ea"' })
   else {
@@ -80,7 +83,7 @@ function etiquette(l: LigneAgent, k: number, compact: boolean): string {
   const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
   const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
   return (
-    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${VERRE}/>` +
+    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${titre.couleur ? VERRE.replace('"#fff" stroke-opacity=".3"', `"${titre.couleur}" stroke-width="1.6"`) : VERRE}/>` +
     (r ? anneau(x + 9 * k + r, y + h / 2, r, couleur, l) : '') +
     lignes
       .map((ligne, i) => {
@@ -123,7 +126,7 @@ const STYLE =
   '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo{animation:none}}</style>'
 
 /** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
-export function vie(v: Village, images: Record<string, string>, largeur: number): string {
+export function vie(v: Village, images: Record<string, string>, largeur: number, profil: Profil): string {
   const compact = estCompact(largeur)
   const k = grossir(largeur)
   const agents = lignesAgents(v)
@@ -136,7 +139,7 @@ export function vie(v: Village, images: Record<string, string>, largeur: number)
         agents.map(l => personnage(l, images, anime)).join('') +
         `<rect x="${n(xl - wl / 2)}" y="${n(338 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
         txt(xl, 338 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
-        agents.map(l => etiquette(l, k, compact)).join(''),
+        agents.map(l => etiquette(l, k, compact, profil.agents[l.role].xp)).join(''),
     )
   const svg = dessiner(true)
   return svg.length <= MAX_SVG ? svg : dessiner(false)

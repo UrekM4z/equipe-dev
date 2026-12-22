@@ -11,6 +11,8 @@ export type Actif = {
   cle?: string
   action: string
   taches: Tache[]
+  /** XP déjà pris sur cette mission, pour les plafonds. */
+  gains?: { edits?: number; tests?: number }
 }
 
 /** Un ticket tel que `equipe-ticket` l'écrit dans tickets.json. */
@@ -55,7 +57,24 @@ export type Message = { de: 'moi' | 'agent' | 'info'; texte: string; heure: numb
 /** Les fils, par clé `<rôle>|<ticket>` ; le fil général du Chef est `lead|general`. */
 export type Fils = Record<string, Message[]>
 
-export type Onglet = 'discussion' | 'quetes' | 'prs' | 'tests' | 'veille' | 'projet'
+export type Saison = 'printemps' | 'ete' | 'automne' | 'hiver'
+/** Ce qu'un personnage a gagné. `duJour` ne vaut que pour `jour` (AAAA-MM-JJ local). */
+export type FichePerso = {
+  xp: number
+  duJour: number
+  jour: string
+  missions: number
+  echecs: number
+  /** Missions terminées d'affilée sans échec. */
+  serie: number
+  bloquants: number
+  tests: number
+  badges: string[]
+}
+/** Le score de cette machine, gardé d'une session à l'autre. */
+export type Profil = { nom: string; saison: 'auto' | Saison; agents: Record<Role, FichePerso> }
+
+export type Onglet = 'discussion' | 'fiche' | 'quetes' | 'prs' | 'tests' | 'veille' | 'projet'
 
 /** Où part ce qu'on lance ou ce qu'on dit. */
 export type Envoi =
@@ -127,6 +146,8 @@ declare module 'claude-code' {
       projet: Shaped<Projet>
       sources: Shaped<Sources>
       trafic: Shaped<Trafic>
+      profil: Shaped<Profil>
+      eclat: Shaped<{ role?: Role; niveau?: number; quand?: number }>
     }
   }
 }

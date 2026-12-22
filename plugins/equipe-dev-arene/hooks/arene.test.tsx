@@ -6,6 +6,10 @@ import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe }
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
 import { dorure, wagonnet } from './voies'
+import {
+  BADGES, PROFIL_VIDE, compterBloquants, gagner, gainOutil, lireProfil, lireSaison, niveauDe, profilDemo, saisonDe, titreDe, xpDuJour,
+} from './jeu'
+import { ambiance, auras, eclat } from './magie'
 import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
@@ -55,10 +59,14 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     return { value: undefined } as never
   })
   const garde: Record<string, unknown> = {}
-  on('store.get', (_, e) => ({ value: garde[e.key] }) as never)
+  const versions: Record<string, number> = {}
+  on('store.get', (_, e) => ({ value: garde[e.key], ...(e.isVersioned ? { version: versions[e.key] ?? 0 } : {}) }) as never)
   on('store.set', (_, e) => {
+    const version = versions[e.key] ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } } as never
     garde[e.key] = e.value
-    return { value: undefined } as never
+    versions[e.key] = version + 1
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } } as never
   })
   const envois: { a?: string; texte: string }[] = []
   on('session.send', (_, e) => {
@@ -83,6 +91,11 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     ouverts.push(e.id)
     return { value: { isPlaced: true } }
   })
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text))
+    return { value: undefined } as never
+  })
   on('ui.log', () => ({ value: undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('agent.spawn', (_, e) => {
@@ -97,7 +110,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
     return { result: {} }
   })
-  return { agents, ouverts, tous, horloge, envois, garde }
+  return { agents, ouverts, tous, horloge, envois, garde, toasts }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
 const ETAT = '/maison/.claude/arene/projets/moi_village'
@@ -230,7 +243,7 @@ test('règles : clé, tâches, file, dessin', () => {
     images[`${nom}_anim`] = 'A'.repeat(23000)
   }
   for (const largeur of [400, 1080]) {
-    const svg = vie({ ...VIDE, actifs, tickets }, images, largeur)
+    const svg = vie({ ...VIDE, actifs, tickets }, images, largeur, profilDemo(PROFIL_VIDE))
     expect(svg.length <= MAX_SVG).toBe(true)
     expect(svg).toContain('&lt;b&gt;&amp;&quot; piège')
   }
@@ -273,7 +286,7 @@ test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($,
     const ui = await monter($, colonnes)
     for (const z of zones) {
       await ui.press({ key: z.key })
-      expect(await textes(ui)).toContain(`${ROLES[z.role].nom}\n${ROLES[z.role].lieu} ·`)
+      expect(await textes(ui)).toContain(`${ROLES[z.role].nom}\nApprenti · niv. 0 ·`)
       expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
     }
     await ui.press({ key: 'fermer' })
@@ -760,4 +773,109 @@ test('règles : chaque ticket a sa ligne, celui du Forgeron comme celui du Sorci
   const front = demonstration(0).find(x => x.metier === 'front')
   const images = { wagon_parchemins: 'AAAA' }
   expect(front && wagonnet(front, images, false, 1)).toContain('stroke="#ffc83d"')
+})
+
+test('jeu : niveaux, titres et plafonds', () => {
+  expect([0, 79, 80, 1999, 2000, 72_000, 1e6].map(niveauDe)).toEqual([0, 0, 1, 4, 5, 30, 30])
+  expect(titreDe('frontend', 15)).toMatchObject({ titre: 'Maître', objet: '⚔️', complet: 'Maître forgeron' })
+  expect(titreDe('lead', 30).complet).toBe('Chef légendaire')
+
+  let gains = {}
+  let total = 0
+  const outil = (nom: string, commande: string, fois: number) => {
+    for (let i = 0; i < fois; i++) {
+      const g = gainOutil(gains, nom, commande)
+      if (g?.fait.type === 'outil') total += g.fait.xp
+      gains = g?.gains ?? gains
+    }
+  }
+  outil('Edit', '', 15)
+  expect(total).toBe(20)
+  outil('Bash', 'uv run pytest -q', 10)
+  expect(total).toBe(45)
+  outil('Bash', 'git commit -m "lint"', 1)
+  outil('Read', '', 1)
+  expect(total).toBe(45)
+
+  let p = PROFIL_VIDE
+  const mission = (statut: 'completed' | 'failed' | 'stopped', jour = '2026-01-05', bloquants = 0) => {
+    const r = gagner(p, 'reviewer', jour, { type: 'mission', statut, bloquants })
+    p = r.profil
+    return r.annonces.join(' ')
+  }
+  expect(mission('completed')).toContain('Première mission')
+  expect(mission('completed')).toContain('niveau 1')
+  for (let i = 0; i < 3; i++) mission('completed')
+  expect(p.agents.reviewer.badges).toContain('sans-faute')
+  for (let i = 0; i < 5; i++) mission('completed')
+  // 10 missions = 500 XP, mais 400 au plus par jour ; les missions, elles, comptent toutes.
+  expect(p.agents.reviewer).toMatchObject({ xp: 400, missions: 10, serie: 10 })
+  expect(p.agents.reviewer.badges).toContain('dix')
+  mission('stopped', '2026-01-06')
+  expect(p.agents.reviewer).toMatchObject({ xp: 405, duJour: 5, serie: 10, echecs: 0 })
+  expect(xpDuJour(p.agents.reviewer, '2026-01-07')).toBe(0)
+  mission('failed', '2026-01-06')
+  expect(p.agents.reviewer).toMatchObject({ serie: 0, echecs: 1 })
+  expect(mission('completed', '2026-01-07', 5)).toContain('Chasseur de bugs')
+  expect(p.agents.reviewer.xp).toBe(510)
+  expect(p.agents.backend.xp).toBe(0)
+})
+
+test('jeu : points bloquants, profil abîmé et saisons', () => {
+  expect(compterBloquants('- BLOQUANT : fuite\n**BLOQUANT** jeton\n1. BLOQUANT x\nBLOQUANT : aucun\nRien de BLOQUANT\nÀ CORRIGER')).toBe(3)
+  expect(lireProfil(undefined)).toEqual(PROFIL_VIDE)
+  expect(lireProfil({ nom: 3, saison: 'x', agents: { backend: { xp: -4, badges: 'non' }, lead: { xp: 90 } } }).agents).toMatchObject({ backend: { xp: 0, badges: [] }, lead: { xp: 90 } })
+  const le = (mois: number, jour: number) => saisonDe(new Date(2026, mois - 1, jour, 12).getTime())
+  expect([le(12, 20), le(12, 21), le(3, 19), le(3, 20), le(6, 21), le(9, 21), le(9, 22)]).toEqual(['automne', 'hiver', 'hiver', 'printemps', 'ete', 'ete', 'automne'])
+  expect(saisonDe(0, 'ete')).toBe('ete')
+  expect([lireSaison('Été'), lireSaison('auto'), lireSaison('mousson')]).toEqual(['ete', 'auto', undefined])
+  expect(new Set(BADGES.map(b => b.id)).size).toBe(BADGES.length)
+})
+
+test('jeu : les auras à tous les niveaux et les saisons restent des dessins valides', () => {
+  const tous = (n: number) => ({ lead: n, frontend: n, backend: n, testeur: n, reviewer: n })
+  expect(auras(tous(0))).toBe('')
+  for (const svg of [...Array.from({ length: 30 }, (_, i) => auras(tous(i + 1))), ...(['printemps', 'ete', 'automne', 'hiver'] as const).map(ambiance), eclat('lead', 5)]) {
+    expect(svg.length <= MAX_SVG).toBe(true)
+    expect(svg).not.toMatch(/NaN|undefined|Infinity/)
+  }
+  expect(auras(tous(12))).toBe(auras(tous(12)))
+})
+
+test('une mission rapporte de l’XP, gardée sur la machine et visible dans la fiche', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Route', 'CLE=VIL-1')
+  await $.tool.call({ tool: 'Bash', command: 'pytest', agentId: 'a1' } as never)
+  await $.agent.report(rapport('a1'))
+  await lancer($, 'equipe-dev:backend', 'Suite', 'CLE=VIL-1')
+  await $.agent.report(rapport('a2'))
+  // Un agent hors de l'équipe ne rapporte rien.
+  await $.agent.report({ ...rapport('a9'), subagentType: 'Explore' })
+  expect((m.garde.profil as typeof PROFIL_VIDE).agents.backend).toMatchObject({ xp: 105, missions: 2, tests: 1 })
+  expect(m.toasts.join('\n')).toContain('Le Sorcier passe niveau 1')
+  const ui = await monter($, 140)
+  expect(await textes(ui)).toContain('⭐ 105 XP')
+  expect((await ui.findAll({ type: 'Svg' })).map(x => String(x.props.alt))).toContain('Sorcier, niveau 1')
+  await ui.press({ key: 'zone-backend-2' })
+  await ui.press({ key: 'onglet-fiche' })
+  expect(await textes(ui)).toContain('Apprenti sorcier · niveau 1')
+  expect(await textes(ui)).toContain('🥇 Première mission')
+  expect(await textes(ui)).toContain('🔒 Vétéran')
+  await ui.unmount()
+})
+
+test('/arene saison, profil et reset', async ($, on) => {
+  const m = monde(on)
+  m.garde.profil = { ...PROFIL_VIDE, agents: { ...PROFIL_VIDE.agents, lead: { ...PROFIL_VIDE.agents.lead, xp: 2000 } } }
+  await $.session.start(DEMARRAGE)
+  const arene = async (args: string) => (await $.command.run({ command: 'arene', args } as never)).text
+  expect(await arene('saison mousson')).toContain('Saisons possibles')
+  expect(await arene('saison été')).toContain('Été')
+  expect(await arene('profil Maison du bois')).toContain('Maison du bois')
+  expect(await lire($, 'desktop', 140)).toContain('☀️ Été · profil Maison du bois')
+  expect(await arene('reset')).toContain('2 000 XP')
+  expect((m.garde.profil as typeof PROFIL_VIDE).agents.lead.xp).toBe(2000)
+  await arene('reset oui')
+  expect(m.garde.profil).toMatchObject({ nom: 'Maison du bois', saison: 'ete', agents: { lead: { xp: 0 } } })
 })

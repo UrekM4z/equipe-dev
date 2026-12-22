@@ -2,11 +2,12 @@
 
 Un village fantasy qui montre en direct ce que font les agents : chacun a son bâtiment, et les tickets voyagent d'une étape à l'autre.
 
-**État : carte cliquable, actions et trajets (lots 1 à 3).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
+**État : carte cliquable, actions, trajets, niveaux et saisons (lots 1 à 4).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
 Un clic sur un bâtiment ou un ticket ouvre sa fenêtre : discussion avec le Chef ou un agent, état de la veille, contexte du projet.
 On peut y choisir des tickets (Jira ou issues GitHub) et des PR, puis lancer une quête, une relecture ou un test. Chaque envoi montre la commande et attend une confirmation.
 Un wagonnet part à chaque passage d'étape ; un renvoi revient en rouge.
-Pas encore d'XP, de niveaux, de saisons ni de dragon.
+Chaque mission rapporte de l'XP : niveaux, titres, badges et auras. Le décor suit la saison.
+Pas encore de dragon ni de chroniques.
 
 - Ouvrir le panneau : `/arene`. Il s'ouvre aussi tout seul au premier agent de l'équipe lancé.
 - Parler au Chef écrit dans la conversation principale. Parler à un agent au travail lui parle en direct ; sinon, le message passe par `/equipe-dev:parler`.
@@ -15,6 +16,8 @@ Pas encore d'XP, de niveaux, de saisons ni de dragon.
 - Un ticket bouge quand un agent arrive dessus (Sorcier, Forgeron, Aventurier, Marchand) ou quand il est livré. Un développeur rappelé après les tests ou la relecture = un renvoi.
 - Le ticket suivi est mis en avant (étoile, clé dorée) : bouton « Suivre » de sa fiche ou `/arene suivre <clé>` ; sinon, le dernier qui a bougé.
 - Sur les rails, chaque ticket a sa ligne : doré = déjà fait, pointillé = reste à faire, rouge = renvoi.
+- L'XP est propre à la machine et partagée entre ses projets : 50 par mission terminée, un peu pour les modifications et les tests, 400 au plus par agent et par jour. L'onglet « Fiche » d'un personnage montre son niveau et ses badges.
+- `/arene saison <printemps|ete|automne|hiver|auto>` force la saison, `/arene profil <nom>` renomme la machine, `/arene sync` relit Jira et GitHub, `/arene reset` remet les scores à zéro après confirmation.
 - Sans ticket en cours, le bouton « Voir un exemple » (ou `/arene demo`) joue une minute de travail fictif, sans toucher aux vrais tickets.
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.

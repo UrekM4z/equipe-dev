@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Demande, Envoi, Fenetre, Message, Projet, Role, Sources, Village } from '../types'
+import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Sources, Village } from '../types'
 import { COLONNES, decor, estCompact, grossir, resume, vie, zone } from './dessin'
 import {
   GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
@@ -13,9 +13,12 @@ import {
 import type { LigneAgent } from './etat'
 import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
+import { PROFIL_VIDE, SAISON, compterBloquants, gagner, gainOutil, jourDe, lireProfil, lireSaison, milliers, niveauDe, profilDemo, saisonDe, titreDe, xpTotal } from './jeu'
+import type { Fait } from './jeu'
+import { ambiance, auras, eclat } from './magie'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
-import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
+import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller } from './verre'
 import { dorure, wagonnet } from './voies'
 
@@ -29,6 +32,8 @@ const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}
 const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
 const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
 const trafic = atom({ plugin: 'equipe-dev-arene', key: 'trafic' } as const, TRAFIC_VIDE, { shape: 'trafic-1' })
+const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROFIL_VIDE, { shape: 'profil-1' })
+const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
 const IMAGES = [...WAGONS, 'flou', 'vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
@@ -80,6 +85,7 @@ async function relever($: EngineInterface) {
   if (releveEnCours) return
   releveEnCours = true
   try {
+    await sansGener($, () => aLaSuite(() => releverProfil($)))
     const avant = await read($, village)
     const ids = Object.keys(avant.actifs)
     if (ids.length > 0) {
@@ -332,6 +338,37 @@ async function basculerPause($: EngineInterface) {
   await update($, projet, p => ({ ...p, pause: !pause }))
 }
 
+// --- Le score de la machine : $.store, partagé par toutes les sessions ---
+
+const CLE_PROFIL = 'profil'
+/** Relit et réécrit le profil sans perdre ce qu'une autre session vient de gagner. */
+const changerProfil = <T extends { profil: Profil }>($: EngineInterface, changer: (p: Profil) => T) =>
+  aLaSuite(async () => {
+    for (let essai = 0; essai < 5; essai++) {
+      const garde = await $.store.get(CLE_PROFIL, { isVersioned: true })
+      const fait = changer(lireProfil(garde.value))
+      const { isSet } = await $.store.set(CLE_PROFIL, fait.profil, { ifVersion: garde.version })
+      if (!isSet) continue
+      await update($, profil, () => fait.profil)
+      return fait
+    }
+    throw new Error('profil occupé par une autre session')
+  })
+
+async function recompenser($: EngineInterface, role: Role, fait: Fait) {
+  const quand = await $.clock.now()
+  const jour = jourDe(quand)
+  const { annonces, niveau } = await changerProfil($, p => gagner(p, role, jour, fait))
+  if (niveau !== undefined) await update($, monte, () => ({ role, niveau, quand }))
+  for (const annonce of annonces) $.ui.toast(annonce)
+}
+
+/** Les gains des autres sessions de la machine. */
+async function releverProfil($: EngineInterface) {
+  const lu = lireProfil(await $.store.get(CLE_PROFIL))
+  if (JSON.stringify(lu) !== JSON.stringify(await read($, profil))) await update($, profil, () => lu)
+}
+
 // --- Les agents ---
 
 /** Des agents quittent le village ; leur passage reste noté sur leur ticket. */
@@ -400,6 +437,25 @@ export const register: Register = on => {
       await sansGener($, () => jouerExemple($))
       text = 'Exemple lancé : deux tickets fictifs traversent le village en une minute, avec un renvoi. Aucun vrai ticket n’est touché.'
     }
+    if (mot === 'saison') {
+      const saison = lireSaison(cle)
+      if (!saison) return { text: 'Saisons possibles : printemps, ete, automne, hiver, auto.' }
+      await changerProfil($, p => ({ profil: { ...p, saison } }))
+      text = saison === 'auto' ? 'La saison suit le calendrier.' : `Saison : ${SAISON[saison].nom}.`
+    } else if (mot === 'profil') {
+      const nom = couper(e.args.trim().slice(mot.length).trim(), 30)
+      if (!nom) return { text: `Profil de cette machine : ${(await read($, profil)).nom}. Pour le changer : /arene profil <nom>.` }
+      await changerProfil($, p => ({ profil: { ...p, nom } }))
+      text = `Profil renommé : ${nom}.`
+    } else if (mot === 'sync') {
+      await sansGener($, () => relireSources($, true))
+      text = 'Tickets et PR relus.'
+    } else if (mot === 'reset') {
+      if (cle !== 'oui') return { text: `Remettre à zéro les ${milliers(xpTotal(await read($, profil)))} XP, niveaux et badges de cette machine ? C’est définitif. Pour confirmer : /arene reset oui` }
+      await changerProfil($, p => ({ profil: { ...PROFIL_VIDE, nom: p.nom, saison: p.saison } }))
+      await update($, monte, () => ({}))
+      text = 'XP, niveaux et badges remis à zéro.'
+    }
     await $.ui.open({ id: PANNEAU, title: TITRE })
     return { text }
   })
@@ -435,6 +491,16 @@ export const register: Register = on => {
       })
     })
     const fait = await next(e)
+    if (suivi && fait.deny === undefined) {
+      await sansGener($, async () => {
+        const actif = (await read($, village)).actifs[id]
+        // Des tests qui échouent ont bien été lancés ; une modification ratée ne compte pas.
+        const gain = actif && (outil === 'Bash' || !fait.isError) ? gainOutil(actif.gains ?? {}, outil, String(args.command ?? '')) : undefined
+        if (!actif || !gain) return
+        await update($, village, v => modifier(v, id, { gains: gain.gains }))
+        await recompenser($, actif.role, gain.fait)
+      })
+    }
     if (suivi && fait.deny === undefined && !fait.isError) {
       await sansGener($, () =>
         update($, village, v => {
@@ -448,6 +514,11 @@ export const register: Register = on => {
 
   on('agent.report', async ($, e, next) => {
     const rapport = await next(e)
+    const role = roleDe(e.subagentType)
+    if (role) {
+      const bloquants = role === 'reviewer' ? compterBloquants(e.text) : 0
+      await sansGener($, () => recompenser($, role, { type: 'mission', statut: e.status, bloquants }))
+    }
     await sansGener($, async () => {
       const actif = (await read($, village)).actifs[e.agentId]
       if (!actif) return
@@ -486,8 +557,11 @@ export const register: Register = on => {
     const reel: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
     // Les fenêtres gardent les vraies données : on n'écrit jamais à un agent fictif.
-    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), maintenant: await $.clock.now() }
+    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), profil: await read($, profil), maintenant: await $.clock.now() }
     const { v, t } = avecDemo(reel, donnees.trafic, donnees.maintenant)
+    if (t.demo !== undefined) donnees.profil = profilDemo(donnees.profil)
+    const p = donnees.profil
+    const saison = saisonDe(donnees.maintenant, p.saison)
     const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
@@ -527,16 +601,20 @@ export const register: Register = on => {
     const tickets = lignesTickets(v, enRoute(t))
     const retours = renvoyes(t)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)
-    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets${t.enCours.length ? ` · 🛤️ ${t.enCours.length} en route` : ''}${retours ? ` · 🔴 ${retours} renvoyé${retours > 1 ? 's' : ''}` : ''} · ✅ ${livres(v)} livrés`
+    const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets${t.enCours.length ? ` · 🛤️ ${t.enCours.length} en route` : ''}${retours ? ` · 🔴 ${retours} renvoyé${retours > 1 ? 's' : ''}` : ''} · ✅ ${livres(v)} livrés · ⭐ ${milliers(xpTotal(p))} XP`
+    const enseigne = `${SAISON[saison].emoji} ${SAISON[saison].nom} · profil ${p.nom}`
 
     if (e.surface === 'terminal') {
       const { Box, Text, Button } = $.ui.resolve(e)
       const maison = (l: LigneAgent) => {
         const { nom, lieu, emoji, couleur } = ROLES[l.role]
+        const niveau = niveauDe(p.agents[l.role].xp)
+        const titre = titreDe(l.role, niveau)
         const cle = l.actifs.map(a => a.cle ?? '—').join(', ')
         return (
           <Box flexDirection="column" width="50%" paddingX={1} borderStyle={cle ? 'bold' : 'round'} borderColor={cle ? couleur : 'promptBorder'}>
             <Text bold wrap="truncate-end">{emoji} {lieu} · {nom}</Text>
+            <Text wrap="truncate-end">{titre.objet} {titre.titre} · niv. {niveau}</Text>
             <Text dimColor={!cle} wrap="truncate-end">{cle ? l.fait : '💤 au repos'}</Text>
             <Text color={couleur} wrap="truncate-end">{cle ? `📜 ${cle}  ${fraction(l)}` : ' '}</Text>
           </Box>
@@ -545,6 +623,7 @@ export const register: Register = on => {
       const [chateau, forge, arbre, arene, marche] = agents.map(maison)
       return (
         <Box flexDirection="column">
+          <Text color={SAISON[saison].accent}>{enseigne}</Text>
           <Text dimColor>{bilan}</Text>
           {bandeau}
           <Box>{forge}{arbre}</Box>
@@ -562,19 +641,28 @@ export const register: Register = on => {
     const { Button } = outils
     const suivi = suiviDe(t, v.tickets)
     const { faites, restantes } = lignes(t)
+    // L'éclat ne dure que quelques secondes : rouvrir le panneau plus tard ne le rejoue pas. L'exemple en montre un au renvoi réparé.
+    const reelle = await read($, monte)
+    const montee = t.demo === undefined ? reelle : { role: 'backend' as const, niveau: niveauDe(p.agents.backend.xp), quand: t.demo + 11 * TRONCON }
+    const depuis = donnees.maintenant - (montee.quand ?? 0)
     const calques = [
+      { source: ambiance(saison), alt: SAISON[saison].nom },
       { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
       ...t.enCours.slice(0, 6).map(x => ({
         source: wagonnet(x, sprites ?? {}, x.cle === suivi || x.cle === DEMO, grossir(largeur)),
         alt: `Wagonnet ${x.cle}${x.legs[0]?.retour ? ', renvoyé' : ''}`,
       })),
+      { source: auras(Object.fromEntries(Object.entries(p.agents).map(([role, a]) => [role, niveauDe(a.xp)])) as Record<Role, number>), alt: 'Auras' },
     ].filter(c => c.source !== '')
     const dessin = [
       <Svg source={decor(sprites?.vallee ?? '')} alt="La vallée du village" />,
       ...calques.map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={c.source} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={vie(v, sprites ?? {}, largeur)} alt={resume(v)} />
+        <Svg source={vie(v, sprites ?? {}, largeur, p)} alt={resume(v)} />
       </Box>,
+      montee.role && montee.niveau !== undefined && depuis >= 0 && depuis < 5000 && (
+        <Box position="absolute" top={0} left={0} right={0}><Svg source={eclat(montee.role, montee.niveau)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
+      ),
     ]
     if (e.props.placement === 'widget') return <Box position="relative">{dessin}</Box>
 
@@ -609,7 +697,10 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box justifyContent="space-between" gap={1}>
-          <Text dimColor size="footnote">{bilan}</Text>
+          <Box flexDirection="column" flexShrink={1}>
+            <Text color={SAISON[saison].accent} size="footnote" weight="semibold">{enseigne}</Text>
+            <Text dimColor size="footnote">{bilan}</Text>
+          </Box>
           <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
         </Box>
         {bandeau}
