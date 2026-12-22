@@ -11,6 +11,7 @@ OK=0; RATE=0
 oui() { if [ "$2" = "$3" ]; then OK=$((OK+1)); echo "✓ $1"; else RATE=$((RATE+1)); echo "✗ $1"; echo "   attendu : $2"; echo "   obtenu  : $3"; fi; }
 contient() { case "$3" in *"$2"*) oui "$1" 1 1;; *) oui "$1" "…$2…" "$3";; esac; }
 et() { "$P/bin/equipe-ticket" "$@" 2>&1; }
+chemin() { cygpath -m "$1" 2>/dev/null || printf '%s' "$1"; }   # sous Windows, jq reçoit les chemins en C:/...
 val() { et liste --json | jq -r --arg k "$1" ".tickets[\$k].$2"; }
 
 git init -q --bare -b main "$T/distant.git"; git clone -q "$T/distant.git" "$T/projet avec espace" 2>/dev/null; cd "$T/projet avec espace" || exit 1
@@ -50,7 +51,7 @@ et suspendre ABC-2 >/dev/null; et ouvrir ABC-4 >/dev/null
 oui "un ticket dépendant part de la branche du premier" "1" "$(cat "$W/ABC-4/api/n.txt")"
 et ouvrir ABC-3 >/dev/null; et suspendre ABC-4 >/dev/null
 contient "fichiers en commun : l'un après l'autre" "mêmes fichiers que ABC-3" "$(et ouvrir ABC-5)"
-contient "correction : même worktree" "DOSSIER=$W/ABC-1" "$(et suspendre ABC-3 >/dev/null; et reprendre ABC-1 >/dev/null; et ouvrir ABC-1)"
+contient "correction : même worktree" "DOSSIER=$(chemin "$W/ABC-1")" "$(et suspendre ABC-3 >/dev/null; et reprendre ABC-1 >/dev/null; et ouvrir ABC-1)"
 et livrer ABC-1 >/dev/null; git -C "$W/ABC-1" push -q -u origin HEAD 2>/dev/null; echo mergee > "$T/pr"
 contient "nettoyer ferme une PR mergée" "ABC-1 fermé" "$(et nettoyer)"
 oui "worktree supprimé" "non" "$([ -d "$W/ABC-1" ] && echo oui || echo non)"
@@ -92,6 +93,14 @@ N=mcp__plugin_equipe-dev_playwright__browser_navigate
 oui "navigateur : un seul à la fois" "permis deny" "$(g frontend b1 $N x) $(g testeur b2 $N x)"
 jq -n --arg c "$R" '{hook_event_name:"SubagentStop",agent_type:"equipe-dev:frontend",agent_id:"b1",cwd:$c}' | "$P/scripts/garde.sh"
 oui "navigateur libéré à la fin de l'agent" permis "$(g testeur b2 $N x)"
+
+mkdir -p "$T/espion"; printf '#!/bin/bash\necho x >> "%s/appels"\nexec "%s" "$@"\n' "$T" "$(type -P jq)" > "$T/espion/jq"; chmod +x "$T/espion/jq"
+appels() { : > "$T/appels"; printf '%s' "$1" | PATH="$T/espion:$PATH" "$P/scripts/garde.sh" >/dev/null; grep -c . "$T/appels"; }
+oui "hors équipe : jq jamais lancé" 0 "$(appels '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push"}}')"
+oui "agent, commande sans git : un seul jq" 1 "$(appels '{"hook_event_name":"PreToolUse","agent_type":"equipe-dev:backend","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls"}}')"
+oui "git push sur une autre ligne : bloqué" deny "$(g backend a1 Bash "echo 'l'\''été'
+git push")"
+oui "valeur piégée jamais exécutée" "permis non" "$(g backend a1 Bash "echo '; touch \"$T/pirate\"; ' \$(touch \"$T/pirate\")") $([ -e "$T/pirate" ] && echo oui || echo non)"
 
 echo "— Veille"
 echo '[{"number":1,"title":"ancien"}]' > "$T/issues"

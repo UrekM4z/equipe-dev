@@ -3,25 +3,31 @@
 # Un agent = un ticket = un worktree : bloque les écritures dans le dossier principal ou chez un autre ticket.
 # Le navigateur Playwright est partagé par la session : un seul agent à la fois.
 set -uo pipefail
-command -v jq >/dev/null || exit 0
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/commun.sh"
+# Ce hook passe à chaque commande et édition de toutes les sessions, et lancer un programme est lent sous Windows :
+# on sort sans rien lancer d'autre si l'appel ne vient pas de l'équipe, puis on lit tous les champs en un seul jq.
 E=$(cat)
-lire() { printf '%s' "$E" | jq -r "$1 // empty"; }
-TYPE=$(lire .agent_type); ID=$(lire .agent_id | tr -cd 'A-Za-z0-9_-')
+case "$E" in *equipe-dev:*) ;; *) exit 0;; esac
+command -v jq >/dev/null || exit 0
+ICI=${BASH_SOURCE[0]%/*}; [ "$ICI" != "${BASH_SOURCE[0]}" ] || ICI=.
+. "$ICI/commun.sh"
+TYPE=""; ID=""; CWD=""; EVENEMENT=""; OUTIL=""; F=""; C=""
+eval "$(jq -r '@sh "TYPE=\(.agent_type // "" | tostring) ID=\(.agent_id // "" | tostring) CWD=\(.cwd // "" | tostring) EVENEMENT=\(.hook_event_name // "" | tostring) OUTIL=\(.tool_name // "" | tostring) F=\(.tool_input.file_path // .tool_input.notebook_path // "" | tostring) C=\(.tool_input.command // "" | tostring)"' <<< "$E")"
+ID=${ID//[^A-Za-z0-9_-]/}
 case "$TYPE" in equipe-dev:backend|equipe-dev:frontend|equipe-dev:testeur|equipe-dev:reviewer|equipe-dev:lead) ;; *) exit 0;; esac
 [ -n "$ID" ] || exit 0
-CWD=$(lire .cwd); [ -d "$CWD" ] && cd "$CWD"
+# Une commande sans git ni gh n'est jamais refusée : inutile de charger le projet
+if [ "$OUTIL" = "Bash" ]; then case "$C" in *git*|*gh*) ;; *) exit 0;; esac; fi
+[ -d "$CWD" ] && cd "$CWD"
 charger_projet || exit 0
 NAVIGATEUR="$ETAT/navigateur"
 
-if [ "$(lire .hook_event_name)" = "SubagentStop" ]; then
+if [ "$EVENEMENT" = "SubagentStop" ]; then
   [ "$(cut -d' ' -f1 "$NAVIGATEUR" 2>/dev/null)" = "$ID" ] && rm -f "$NAVIGATEUR"
   exit 0
 fi
 refuser() {
   jq -n --arg r "$1" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'; exit 0
 }
-OUTIL=$(lire .tool_name)
 
 case "$OUTIL" in mcp__plugin_equipe-dev_playwright__*)
   if [ -f "$NAVIGATEUR" ]; then
@@ -45,7 +51,7 @@ lier() {   # le premier worktree où l'agent écrit devient le sien
 
 case "$OUTIL" in
   Edit|Write|NotebookEdit)
-    F=$(lire '.tool_input.file_path // .tool_input.notebook_path'); [ -n "$F" ] || exit 0
+    [ -n "$F" ] || exit 0
     case "$F" in /*|[A-Za-z]:*) ;; *) F="$PWD/$F";; esac
     case "$F" in */../*) refuser "Donne un chemin absolu sans « .. ».";; esac
     # Résout les liens symboliques sur le premier dossier parent qui existe
@@ -63,7 +69,6 @@ case "$OUTIL" in
         esac;;
     esac;;
   Bash)
-    C=$(lire .tool_input.command)
     ARG="('[^']*'|\"[^\"]*\"|[^-[:space:]'\"][^[:space:]]*)"
     OPT="([[:space:]]+-[^[:space:]]+([[:space:]]+$ARG)?)*[[:space:]]+"
     DEBUT='(^|[^[:alnum:]_./-])git'

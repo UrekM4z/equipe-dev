@@ -4,10 +4,13 @@
 
 ARENE="${EQUIPE_ARENE:-$HOME/.claude/arene}"
 
+# Sous Windows, jq termine ses lignes par CRLF et le \r reste collé aux valeurs lues : -b garde des fins de ligne LF.
+case "${OSTYPE:-}" in msys*|cygwin*) if type -P jq >/dev/null; then jq() { command jq -b "$@"; }; fi;; esac
+
 # Racine du dépôt principal, même si on est dans le worktree d'un ticket.
 racine_depot() {
   local r
-  r=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  r=$(git worktree list --porcelain 2>/dev/null); r=${r%%$'\n'*}; r=${r#worktree }
   [ -n "$r" ] || return 1
   (cd "$r" 2>/dev/null && pwd -P)
 }
