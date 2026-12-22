@@ -747,6 +747,15 @@ test('la lave, les feux et les lumières sont animés, la lueur du survol épous
   expect(arbre).not.toContain('8fc2ff')
 })
 
+test('règles : les étiquettes sont en verre, avec portrait au repos et avancement au travail', () => {
+  const images = { flou: 'FLOU', chef: 'CHEF', forgeron: 'FORGE' }
+  const repos = vie(VIDE, images, 1920, PROFIL_VIDE)
+  expect(repos.split('href="#flou"').length - 1).toBe(5)
+  expect(repos).toContain('au repos · aucun ticket')
+  // Un même personnage : sur la carte, et dans son étiquette.
+  expect(repos.split('base64,CHEF').length - 1).toBe(2)
+})
+
 test('le Sorcier prend un ticket : un wagonnet part, puis les rails restent dorés', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
@@ -965,6 +974,8 @@ test('chaque saison montre sa vallée, et une saison qui ne s’enregistre pas l
     const ui = await monter($, 140)
     await ui.unmount()
     expect(m.lus).toContain(fichier)
+    // Le verre des fenêtres et des étiquettes montre la même saison que le décor.
+    expect(m.lus).toContain(fichier.replace('vallee_1', 'flou'))
   }
   expect(m.places.every(p => p === 'full')).toBe(true)
   m.verrou.ferme = true

@@ -38,7 +38,6 @@ export function vuePleine(largeur: number, hauteur: number): Vue {
   const h = Math.min(VALLEE.h, Math.max(660, l / forme))
   return { x: 540 - l / 2, y: (VALLEE.h - h) * 0.45, l, h, px: largeur, plein: true }
 }
-const VERRE = 'fill="#0c1428" fill-opacity=".74" stroke="#fff" stroke-opacity=".3"'
 
 export const xml = (s: string) =>
   s
@@ -50,7 +49,9 @@ export const xml = (s: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
 export const n = (x: number) => String(Math.round(x * 10) / 10)
-export const large = (s: string, taille: number) => [...s].length * taille * 0.56
+/** Largeur d'un texte, lettre par lettre : l'étiquette épouse son contenu, sans vide à droite. */
+export const large = (s: string, taille: number) =>
+  taille * [...s].reduce((somme, c) => somme + (/[iljI.,:;'’|!·]/.test(c) ? 0.29 : /[frt()[\]\- ]/.test(c) ? 0.36 : /[mwMW…●]/.test(c) ? 0.88 : /[A-ZÀ-Ý]/.test(c) ? 0.67 : (c.codePointAt(0) ?? 0) > 0x2190 ? 1.35 : 0.57), 0)
 const txt = (x: number, y: number, taille: number, s: string, plus = '') =>
   `<text x="${n(x)}" y="${n(y)}" font-size="${n(taille)}" ${plus}>${xml(s)}</text>`
 const TETE = '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="780" viewBox="0 0 1080 780">'
@@ -73,6 +74,12 @@ export function decor(images: Record<string, string>, vue: Vue): string[] {
   return TRANCHES.map((nom, i) => image(nom, VALLEE.x + (i * VALLEE.l) / TRANCHES.length, VALLEE.l / TRANCHES.length + (i < TRANCHES.length - 1 ? 2 : 0)))
 }
 export const TRANCHES = ['vallee_1', 'vallee_2', 'vallee_3']
+/** La vallée floutée, à sa vraie place : ce qu'on voit à travers le verre. */
+export const flou = (images: Record<string, string>, plus = '') =>
+  `<image ${plus} href="data:image/webp;base64,${images['flou'] ?? ''}" x="${VALLEE.x}" y="0" width="${VALLEE.l}" height="${VALLEE.h}" preserveAspectRatio="none"/>`
+/** Le reflet du verre de la maquette, puis son voile sombre. */
+export const REFLET = '<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/>'
+export const VOILE = 'fill="#0c1428" fill-opacity=".52"'
 
 function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites: number; total: number }) {
   const tour = 2 * Math.PI * r
@@ -86,46 +93,66 @@ function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites:
   )
 }
 
-/** L'étiquette d'un agent. `k` grossit le texte quand le panneau est étroit. */
-function etiquette(l: LigneAgent, k: number, compact: boolean, xp: number): string {
+type Morceau = { s: string; plus: string }
+type Ligne = { texte: Morceau[]; barre?: { faites: number; total: number } }
+const BLANC = 'fill="#fff" font-weight="700"'
+
+/** L'étiquette d'un agent, en verre comme dans maquette/etiquette.py. `k` grossit le texte quand le panneau est étroit. */
+function etiquette(l: LigneAgent, images: Record<string, string>, k: number, compact: boolean, xp: number, suivi?: string): string {
   const niveau = niveauDe(xp)
   const titre = titreDe(l.role, niveau)
-  const { nom, couleur } = ROLES[l.role]
+  const { nom, couleur, sprite } = ROLES[l.role]
   const place = PLACES[l.role]
   const t = 11 * k
   const occupe = l.actifs.length > 0
-  const lignes: { s: string; plus: string; barre?: { faites: number; total: number } }[] = [
-    { s: compact ? `${nom} ⭐${niveau}` : `${nom} · ${titre.titre} · niv. ${niveau} ${titre.objet}`, plus: 'fill="#fff" font-weight="700"' },
+  const doux = 'fill="#fff" fill-opacity=".86" font-weight="500"'
+  const lignes: Ligne[] = [
+    {
+      texte: [
+        { s: nom, plus: BLANC },
+        { s: compact ? ` ⭐${niveau}` : ` · ${titre.titre} · niv. ${niveau}`, plus: doux },
+        ...(!compact && l.actifs.length > 1 ? [{ s: ` · ${l.actifs.length} tickets`, plus: 'fill="#fff" font-weight="500"' }] : []),
+      ],
+    },
   ]
-  if (!occupe) lignes.push({ s: '💤 au repos', plus: 'fill="#c9d6ea"' })
+  if (!occupe) lignes.push({ texte: [{ s: compact ? '💤 au repos' : '💤 au repos · aucun ticket', plus: 'fill="#e2ecfa" fill-opacity=".9"' }] })
   else {
-    if (!compact) lignes.push({ s: `● ${couper(l.fait, 34)}`, plus: `fill="${couleur}"` })
-    const montres = compact && l.actifs.length > 1 ? [] : l.actifs.slice(0, 3)
+    if (!compact) lignes.push({ texte: [{ s: '● ', plus: `fill="${couleur}"` }, { s: couper(l.fait, 34), plus: 'fill="#fff"' }] })
+    const montres = compact && l.actifs.length > 1 ? [] : l.actifs.slice(0, 2)
     for (const a of montres) {
-      const nomTicket = compact
-        ? couper(a.cle ?? a.mission, 12)
-        : couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 26)
-      lignes.push({ s: nomTicket, plus: 'fill="#fde68a" font-weight="600"', barre: compact ? undefined : compter(a.taches) })
+      const teinte = a.cle && a.cle === suivi ? '#fde68a' : '#fff'
+      const cle = { s: a.cle ?? couper(a.mission, compact ? 12 : 26), plus: `fill="${teinte}" font-weight="700"` }
+      lignes.push(compact ? { texte: [cle] } : { texte: a.cle ? [cle, { s: `  ${couper(a.mission, 20)}`, plus: `fill="${teinte}" fill-opacity=".92"` }] : [cle], barre: compter(a.taches) })
     }
     const reste = l.actifs.length - montres.length
-    if (reste > 0) lignes.push({ s: montres.length ? `+ ${reste} de plus` : `${reste} missions`, plus: 'fill="#fde68a"' })
+    if (reste > 0) lignes.push({ texte: [{ s: montres.length ? `+ ${reste} autre${reste > 1 ? 's' : ''}` : `${reste} missions`, plus: doux }] })
   }
-  const r = occupe ? 14 * k : 0
-  const gauche = 9 * k + (r ? 2 * r + 9 * k : 0)
-  const w = gauche + Math.max(...lignes.map(i => large(i.s, t) + (i.barre ? 74 * k : 0))) + 10 * k
-  const h = lignes.length * t * 1.35 + 11 * k
+  const r = 15 * k
+  const gauche = 7 * k + 2 * r + 8 * k
+  const w = gauche + Math.max(...lignes.map(i => i.texte.reduce((somme, m) => somme + large(m.s, t), 0) + (i.barre ? 78 * k : 0))) + 11 * k
+  const h = Math.max(lignes.length * t * 1.4 + 9 * k, 2 * r + 10 * k)
   const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
   const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
+  const cadreDe = `x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(16 * k, h / 2))}"`
+  const [cx, cy] = [x + 7 * k + r, y + h / 2]
+  const image = images[sprite]
+  // Au repos, son portrait ; au travail, l'avancement. La couleur de son titre cerne le portrait.
+  const rond = occupe
+    ? anneau(cx, cy, r - 2 * k, couleur, l)
+    : `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#fff" fill-opacity=".16" stroke="${titre.couleur ?? '#fff'}" stroke-opacity="${titre.couleur ? 0.9 : 0.3}"/>` +
+      (image ? `<clipPath id="p-${l.role}"><circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r - 0.5)}"/></clipPath><image clip-path="url(#p-${l.role})" x="${n(cx - r * 1.6)}" y="${n(cy - r * 1.65)}" width="${n(r * 3.2)}" height="${n(r * 3.2)}" href="data:image/webp;base64,${image}"/>` : '')
+  const haut = y + (h - lignes.length * t * 1.4) / 2
   return (
-    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${titre.couleur ? VERRE.replace('"#fff" stroke-opacity=".3"', `"${titre.couleur}" stroke-width="1.6"`) : VERRE}/>` +
-    (r ? anneau(x + 9 * k + r, y + h / 2, r, couleur, l) : '') +
+    `<rect ${cadreDe} transform="translate(0 ${n(3 * k)})" fill="#000" fill-opacity=".2"/>` +
+    `<clipPath id="v-${l.role}"><rect ${cadreDe}/></clipPath><g clip-path="url(#v-${l.role})"><use href="#flou"/><rect ${cadreDe} ${VOILE}/><rect ${cadreDe} fill="url(#reflet)"/></g>` +
+    `<rect ${cadreDe} fill="none" stroke="#fff" stroke-opacity=".34"/>` + rond +
     lignes
       .map((ligne, i) => {
-        const base = y + 5 * k + t * (1.35 * i + 1.02)
-        const droite = x + w - 10 * k
+        const base = haut + t * (1.4 * i + 1.05)
+        const droite = x + w - 11 * k
         return (
-          txt(x + gauche, base, t, ligne.s, ligne.plus) +
-          (ligne.barre ? jauge(droite - 66 * k, base - 4 * k, 36 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
+          `<text xml:space="preserve" x="${n(x + gauche)}" y="${n(base)}" font-size="${n(t)}">${ligne.texte.map(m => `<tspan ${m.plus}>${xml(m.s)}</tspan>`).join('')}</text>` +
+          (ligne.barre ? jauge(droite - 66 * k, base - 4 * k, 38 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
         )
       })
       .join('')
@@ -160,7 +187,7 @@ const STYLE =
   '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo{animation:none}}</style>'
 
 /** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
-export function vie(v: Village, images: Record<string, string>, largeur: number, profil: Profil): string {
+export function vie(v: Village, images: Record<string, string>, largeur: number, profil: Profil, suivi?: string): string {
   const compact = estCompact(largeur)
   const k = grossir(largeur)
   const agents = lignesAgents(v)
@@ -169,11 +196,11 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
   const xl = Math.min(963, 1074 - wl / 2)
   const dessiner = (anime: boolean) =>
     cadre(
-      STYLE +
+      `${STYLE}<defs><linearGradient id="reflet" x1="0" y1="0" x2="1" y2="1">${REFLET}</linearGradient>${flou(images, 'id="flou"')}</defs>` +
         agents.map(l => personnage(l, images, anime)).join('') +
         `<rect x="${n(xl - wl / 2)}" y="${n(278 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
         txt(xl, 278 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
-        agents.map(l => etiquette(l, k, compact, profil.agents[l.role].xp)).join(''),
+        agents.map(l => etiquette(l, images, k, compact, profil.agents[l.role].xp, suivi)).join(''),
     )
   const svg = dessiner(true)
   return svg.length <= MAX_SVG ? svg : dessiner(false)

@@ -43,6 +43,7 @@ def alleger(image, nom, qualite):
 
 
 def decor(saison=""):
+    flouter(saison)
     fin_nom = f"{saison and '_' + saison}.webp"
     alleger(vallee(153, 1233, 1080, saison), f"vallee{fin_nom}", 62)
     for i in range(3):
@@ -51,14 +52,12 @@ def decor(saison=""):
         alleger(tranche, f"vallee_{i + 1}{fin_nom}", 82)
 
 
-def flouter():
-    """Ce qu'on voit à travers une fenêtre en verre : le coin droit de la vallée, flouté. L'app ne sait pas flouter le fond."""
-    image = vallee(153, 1233, 1080)
-    image = ImageEnhance.Color(image.filter(ImageFilter.GaussianBlur(20))).enhance(1.7)
-    image.crop((684, 8, 1072, 780)).resize((97, 193), Image.LANCZOS).save(sortie / "flou.webp", quality=70, method=6)
+def flouter(saison=""):
+    """Ce qu'on voit à travers le verre : toute la vallée de la saison, floutée. L'app ne sait pas flouter le fond ; fenêtres et étiquettes montrent leur morceau, bien calé."""
+    image = vallee(0, 1386, 1386, saison).filter(ImageFilter.GaussianBlur(9))
+    ImageEnhance.Color(image).enhance(1.45).resize((231, 130), Image.LANCZOS).save(sortie / f"flou{saison and '_' + saison}.webp", quality=80, method=6)
 
 
-flouter()
 with ThreadPoolExecutor(4) as equipe:
     list(equipe.map(decor, ("", "printemps", "automne", "hiver")))
 travaux = []

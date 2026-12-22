@@ -39,7 +39,7 @@ const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROF
 const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
-const IMAGES = [...WAGONS, 'flou', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const IMAGES = [...WAGONS, ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
 const decors: Partial<Record<Saison, Promise<Record<string, string>>>> = {}
 /** Des images du mod. `suffixe` choisit la version d'une saison ; les clés restent les noms simples. */
@@ -55,7 +55,7 @@ const lireImages = async ($: EngineInterface, noms: readonly string[], suffixe =
 /** Les personnages, puis la vallée de la saison, lue la première fois qu'on la montre. */
 async function chargerImages($: EngineInterface, saison: Saison) {
   const communes = (images ??= lireImages($, IMAGES))
-  const vallee = (decors[saison] ??= lireImages($, ['vallee', 'portes', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
+  const vallee = (decors[saison] ??= lireImages($, ['vallee', 'flou', 'portes', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
   return { ...(await communes), ...(await vallee) }
 }
 
@@ -592,7 +592,14 @@ export const register: Register = on => {
     const part = (max: number, px: number) => Math.min(max, Math.round((px / largeur) * 100))
     // Les marges et les bords des deux cadres prennent environ 48 pixels.
     const largeurFil = Math.max(200, Math.round((compact ? largeur : (largeur * part(36, 420)) / 100) - 48))
-    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
+    // Ce qu'une fenêtre posée sur la carte recouvre : à une demi-ligne du haut et une colonne du bord.
+    const surCarte = (pourcent: number, aDroite: boolean) => {
+      const u = vue.l / largeur
+      const l = (vue.l * pourcent) / 100
+      const marge = PX_COLONNE * u
+      return { x: Math.round(aDroite ? vue.x + vue.l - l - marge : vue.x + marge), y: Math.round(vue.y + (PX_LIGNE / 2) * u), l: Math.round(l) }
+    }
+    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined, compact ? undefined : surCarte(part(f ? 36 : 34, f ? 420 : 380), true))
     const gestes: Gestes = {
       ouvrir: async (suivante: Fenetre | undefined) => {
         if (suivante?.type === 'ticket' && estDemo(suivante.cle)) return
@@ -685,7 +692,7 @@ export const register: Register = on => {
       <Svg source={cadrer(fond, vue)} alt="La vallée du village" />,
       ...[...tranches.map(source => ({ source, alt: ' ' })), ...calques].map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(c.source, vue)} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p), vue)} alt={resume(v)} />
+        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p, suivi), vue)} alt={resume(v)} />
       </Box>,
       montee.role && montee.niveau !== undefined && depuis >= 0 && depuis < 5000 && (
         <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(eclat(montee.role, montee.niveau), vue)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
@@ -746,7 +753,7 @@ export const register: Register = on => {
                 </Box>
                 {bandeau}
               </Box>
-            ))}
+            ), surCarte(part(44, 470), false))}
           </Box>
         </Box>
       )
