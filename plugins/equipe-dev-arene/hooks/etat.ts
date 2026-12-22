@@ -18,12 +18,12 @@ export function roleDe(type: string | undefined): Role | undefined {
   return NOMS_ROLES.find(role => role === nom)
 }
 
-/** La clé du ticket citée dans un texte : le worktree d'abord, puis une clé connue de la file. */
+/** La clé d'un ticket de la file citée dans un texte, d'abord par son worktree. Un worktree hors file n'est pas un ticket. */
 export function cleDans(texte: string, tickets: readonly Ticket[]): string | undefined {
   const dossier = /\.claude[\\/]+worktrees[\\/]+([A-Za-z0-9][A-Za-z0-9_-]*)/.exec(texte)?.[1]
   if (dossier && tickets.some(t => t.cle === dossier)) return dossier
   const mots = new Set(texte.split(/[^A-Za-z0-9_-]+/))
-  return tickets.find(t => mots.has(t.cle))?.cle ?? dossier
+  return tickets.find(t => mots.has(t.cle))?.cle
 }
 
 const texte = (v: unknown): string => (typeof v === 'string' ? v : '')

@@ -178,6 +178,8 @@ test('règles : clé, tâches, file, dessin', () => {
   const tickets = lireTickets(FILE) ?? []
   expect(cleDans('DOSSIER=C:\\p\\.claude\\worktrees\\VIL-2\\src VIL-1', tickets)).toBe('VIL-2')
   expect(cleDans('voir VIL-10', tickets)).toBeUndefined()
+  expect(cleDans('/p/.claude/worktrees/autre/a.ts', tickets)).toBeUndefined()
+  expect(lignesTickets({ ...VIDE, tickets: [{ cle: 'VIL-1', titre: '', etat: 'livre', ordre: 1, pr: 12 }] })[0]?.cle).toBe('VIL-1 #12')
   expect(lireTickets('[]')).toBeUndefined()
   const une = tachesApres([], 'TaskCreate', { subject: 'A' }, { task: { id: '7' } })
   expect(tachesApres(une, 'TaskUpdate', { taskId: '7', status: 'deleted' }, { success: true })).toEqual([])
