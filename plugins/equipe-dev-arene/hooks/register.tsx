@@ -1,18 +1,27 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Role, Village } from '../types'
-import { decor, estCompact, resume, vie } from './dessin'
+import type { Actif, Fenetre, Message, Projet, Role, Village } from '../types'
+import { COLONNES, decor, estCompact, resume, vie, zone } from './dessin'
 import {
-  ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
+} from './discussion'
+import type { Sujet } from './discussion'
+import {
+  ROLES, VIDE, actionDe, cleDans, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
 } from './etat'
 import type { LigneAgent } from './etat'
+import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
+import type { Gestes } from './fenetres'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
 // Largeur d'une colonne du panneau, en pixels, hors terminal : sert seulement à choisir la taille du texte.
 const PX_COLONNE = 8
 const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-1' })
+const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { shape: 'fils-1' })
+const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
+const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-1' })
 
 const IMAGES = ['vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
@@ -72,7 +81,7 @@ async function relever($: EngineInterface) {
         (await $.agent.list()).filter(a => !['completed', 'failed', 'killed'].includes(a.status)).map(a => a.id),
       )
       const partis = ids.filter(id => !vivants.has(id))
-      if (partis.length > 0) await update($, village, v => retirer(v, partis))
+      if (partis.length > 0) await partir($, partis)
     }
     const etat = await dossierEtat($)
     if (!etat) return
@@ -91,12 +100,125 @@ async function relever($: EngineInterface) {
       const cle = (await $.fs.read(`${etat}/garde/${id}`).catch(() => '')).trim()
       if (cle) await update($, village, v => modifier(v, id, { cle }))
     }
+    await releverProjet($, etat)
   } finally {
     releveEnCours = false
   }
 }
 
+/** Ce que la veille, la ronde et les agents ont laissé dans le dossier d'état. */
+async function releverProjet($: EngineInterface, dossier: string) {
+  const lire = (nom: string) => $.fs.read(`${dossier}/${nom}`).catch(() => '')
+  const [veille, journal, contexte] = await Promise.all([lire('veille.json'), lire('journal.json'), lire('contexte.json')])
+  const pause = await $.fs.stat(`${dossier}/pause`).then(() => true, () => false)
+  const passages = await noter($, dossier, [])
+  const lueVeille = veille ? lireVeille(veille, await $.clock.now()) : undefined
+  const lu = lireContexte(contexte)
+  const suivant: Projet = {
+    dossier, passages, pause, journal: lireJournal(journal),
+    ...(lueVeille ? { veille: lueVeille } : {}), ...(lu ? { contexte: lu } : {}),
+  }
+  // Rien de neuf : on ne redessine pas.
+  if (JSON.stringify(await read($, projet)) !== JSON.stringify(suivant)) await update($, projet, () => suivant)
+}
+
+/** Les écritures passent l'une après l'autre, pour qu'aucune n'en efface une autre. */
+let ecritures: Promise<unknown> = Promise.resolve()
+function aLaSuite<T>(travail: () => Promise<T>): Promise<T> {
+  const suite = ecritures.then(travail)
+  ecritures = suite.catch(() => undefined)
+  return suite
+}
+
+/** Tient agents.json à jour : le skill `parler` y retrouve l'agent d'un ticket. */
+const noter = ($: EngineInterface, dossier: string, finis: readonly Actif[]) =>
+  aLaSuite(async () => {
+    const fichier = `${dossier}/agents.json`
+    const connu = await $.fs.read(fichier).catch(() => '{}')
+    const avant = lirePassages(connu)
+    // Lu pendant une écriture : on n'y touche pas, le tour suivant réessaie.
+    if (!avant) return (await read($, projet)).passages
+    const date = new Date(await $.clock.now()).toISOString()
+    const apres = noterPassages(avant, await read($, village), finis, await $.session.id(), date)
+    if (apres !== avant) await $.fs.write(fichier, JSON.stringify(apres, null, 2))
+    return apres
+  })
+
+// --- Les discussions ---
+
+const cleStore = (dossier: string) => `fils:${dossier}`
+
+const dire = ($: EngineInterface, fil: string, de: Message['de'], texte: string) =>
+  aLaSuite(async () => {
+    const message: Message = { de, texte, heure: await $.clock.now() }
+    await update($, fils, f => ajouterMessage(f, fil, message))
+    const { dossier } = await read($, projet)
+    if (!dossier || fil.endsWith(`|${GENERAL}`)) return
+    // Une autre session a pu écrire entre-temps : on ajoute à ce qui est gardé, sans le remplacer.
+    const gardes = ((await $.store.get(cleStore(dossier))) ?? {}) as Record<string, Message[]>
+    await $.store.set(cleStore(dossier), aGarder(ajouterMessage(gardes, fil, message)))
+  })
+
+let brouillon = ''
+/** Messages partis dans la conversation dont la réponse n'est pas encore là. */
+let attentes: { fil: string; texte: string }[] = []
+const tours = new Map<string, string>()
+
+async function envoyer($: EngineInterface, role: Role, sujet: Sujet, texte: string) {
+  if (!texte.trim()) return
+  brouillon = ''
+  const fil = cleFil(role, sujet.id)
+  const envoi = envoiDe(role, sujet, texte)
+  const echec = (raison: string) => sansGener($, () => dire($, fil, 'info', `Pas envoyé : ${raison}`))
+  if (envoi.par === 'agent') {
+    await dire($, fil, 'moi', texte)
+    const r = await $.session.send({ to: { agentId: envoi.agentId }, text: envoi.texte }).catch((e: unknown) => ({
+      isDelivered: false as const, reason: e instanceof Error ? e.message : String(e),
+    }))
+    if (!r.isDelivered) await echec(r.reason)
+    return
+  }
+  if (envoi.par === 'commande') {
+    await dire($, fil, 'moi', texte)
+    // Sa réponse arrive par le tour qu'elle lance, dans le fil général. On n'attend pas : elle passe après le tour en cours.
+    void $.command.run({ command: envoi.commande, args: envoi.args }).catch((e: unknown) => echec(e instanceof Error ? e.message : String(e)))
+    return
+  }
+  const attente = { fil, texte: envoi.texte }
+  attentes.push(attente)
+  const oublier = (raison: string) => {
+    attentes = attentes.filter(a => a !== attente)
+    return echec(raison)
+  }
+  // On n'attend pas l'envoi : la conversation peut être occupée un long moment.
+  const parti = $.prompt.submit({ text: envoi.texte, asUser: true, consent: 'Message écrit dans le village' })
+  void parti.then(
+    r => (r.drop === undefined ? undefined : oublier(r.drop)),
+    (e: unknown) => oublier(e instanceof Error ? e.message : String(e)),
+  )
+  await dire($, fil, 'moi', texte)
+}
+
+async function basculerPause($: EngineInterface) {
+  const { dossier, pause } = await read($, projet)
+  if (!dossier) return
+  if (pause) await $.fs.remove(`${dossier}/pause`)
+  else await $.fs.write(`${dossier}/pause`, '')
+  await update($, projet, p => ({ ...p, pause: !pause }))
+}
+
 // --- Les agents ---
+
+/** Des agents quittent le village ; leur passage reste noté sur leur ticket. */
+async function partir($: EngineInterface, ids: readonly string[]) {
+  const { actifs } = await read($, village)
+  const finis = ids.flatMap(id => (actifs[id] ? [actifs[id]] : []))
+  const { dossier } = await read($, projet)
+  await update($, village, v => retirer(v, ids))
+  if (!dossier || !finis.some(a => a.cle)) return
+  const passages = await noter($, dossier, finis)
+  await update($, projet, p => ({ ...p, passages }))
+}
 
 async function arriver($: EngineInterface, id: string, role: Role, mission: string, consigne: string) {
   await update($, village, v => {
@@ -129,6 +251,13 @@ export const register: Register = on => {
       await $.command.register({ name: 'arene', description: "Ouvrir le village de l'équipe" })
       await relever($)
       $.clock.every(2000, () => void sansGener($, () => relever($)))
+    })
+    await sansGener($, async () => {
+      const { dossier } = await read($, projet)
+      if (dossier) {
+        const gardes = ((await $.store.get(cleStore(dossier))) ?? {}) as Record<string, Message[]>
+        await update($, fils, f => ({ ...gardes, ...f }))
+      }
     })
     return next(e)
   })
@@ -183,19 +312,63 @@ export const register: Register = on => {
 
   on('agent.report', async ($, e, next) => {
     const rapport = await next(e)
-    await sansGener($, () => update($, village, v => retirer(v, [e.agentId])))
+    await sansGener($, async () => {
+      const actif = (await read($, village)).actifs[e.agentId]
+      if (!actif) return
+      await dire($, cleFil(actif.role, actif.cle ?? actif.id), 'agent', e.text)
+      await partir($, [e.agentId])
+    })
     return rapport
+  })
+
+  // La conversation principale est celle du Chef : ses tours alimentent le fil général, ou celui du message qui les a lancés.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await sansGener($, async () => {
+        const attente = attentes.find(a => e.text.includes(a.texte))
+        if (attente) attentes = attentes.filter(a => a !== attente)
+        const fil = attente?.fil ?? cleFil('lead', GENERAL)
+        tours.set(e.turnId, fil)
+        // Notifications (balises), commandes et corps de skills ne sont pas des messages tapés.
+        if (!attente && e.text.length < 600 && !/^\s*[<\/#]/.test(e.text)) await dire($, fil, 'moi', e.text)
+      })
+    }
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const fin = await next(e)
+    const fil = e.agentId === undefined ? tours.get(e.turnId) : undefined
+    if (fil) {
+      tours.delete(e.turnId)
+      await sansGener($, () => (e.reason === 'answer' ? dire($, fil, 'agent', e.answer) : dire($, fil, 'info', 'Tour interrompu.')))
+    }
+    return fin
   })
 
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
     const v: Village = await read($, village)
+    const { ouverte: f } = await read($, ouverte)
+    const donnees = { v, fils: await read($, fils), projet: await read($, projet) }
+    const outils = $.ui.resolve(e)
+    const gestes: Gestes = {
+      ouvrir: (suivante: Fenetre | undefined) => {
+        brouillon = ''
+        return update($, ouverte, () => (suivante ? { ouverte: suivante } : {}))
+      },
+      ecrire: texte => {
+        brouillon = texte
+      },
+      envoyer: (role, sujet, texte) => sansGener($, () => envoyer($, role, sujet, texte ?? brouillon)),
+      pause: () => sansGener($, () => basculerPause($)),
+    }
     const agents = lignesAgents(v)
     const tickets = lignesTickets(v)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)
     const bilan = `🟠 ${occupes} en cours · 📜 ${tickets.length} tickets · ✅ ${livres(v)} livrés`
 
     if (e.surface === 'terminal') {
-      const { Box, Text } = $.ui.resolve(e)
+      const { Box, Text, Button } = $.ui.resolve(e)
       const maison = (l: LigneAgent) => {
         const { nom, lieu, emoji, couleur } = ROLES[l.role]
         const cle = l.actifs.map(a => a.cle ?? '—').join(', ')
@@ -214,63 +387,63 @@ export const register: Register = on => {
           <Box>{forge}{arbre}</Box>
           <Box justifyContent="center">{chateau}</Box>
           <Box>{arene}{marche}</Box>
-          {tickets.map(l => (
-            <Text dimColor={!l.actif} wrap="truncate-end">📜 {l.cle} {l.titre} · {l.ou} · {fraction(l)}</Text>
-          ))}
+          <Box gap={1} flexWrap="wrap">
+            {agents.map(l => <Button key={`voir-${l.role}`} onPress={() => gestes.ouvrir(fenetreDe(l.role))}>{ROLES[l.role].nom}</Button>)}
+          </Box>
+          {f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12)}
         </Box>
       )
     }
 
-    const { Box, Text, Svg, Progress } = $.ui.resolve(e)
+    const { Box, Text, Svg, Button } = $.ui.resolve(e)
     const sprites = await chargerImages($)
     const largeur = e.props.bodyColumns * PX_COLONNE
-    const image = (
-      <Box position="relative">
-        <Svg source={decor(sprites.vallee ?? '')} alt="La vallée du village" />
-        <Box position="absolute" top={0} left={0} right={0}>
-          <Svg source={vie(v, sprites, largeur)} alt={resume(v)} />
+    const compact = estCompact(largeur)
+    const dessin = [
+      <Svg source={decor(sprites.vallee ?? '')} alt="La vallée du village" />,
+      <Box position="absolute" top={0} left={0} right={0}>
+        <Svg source={vie(v, sprites, largeur)} alt={resume(v)} />
+      </Box>,
+    ]
+    if (e.props.placement === 'widget') return <Box position="relative">{dessin}</Box>
+
+    // Le cadre épouse la carte (`alignSelf`) : les pourcentages des zones sont donc ceux de la carte.
+    const carte = (
+      <Box position="relative" alignSelf="flex-start">
+        {dessin}
+        <Box position="absolute" top={0} left={0} right={0} bottom={0} gap={0}>
+          {COLONNES.map((c, i) => (
+            <Box flexDirection="column" flexShrink={0} width={`${c.largeur}%`} height="100%" gap={0}>
+              {c.zones.flatMap(z => [
+                <Box flexShrink={0} height={`${z.vide}%`} />,
+                <Button key={`zone-${z.role}-${i}`} plain label={`Ouvrir ${ROLES[z.role].nom}`} onPress={() => gestes.ouvrir(fenetreDe(z.role))}>
+                  <Box key={`survol-${z.role}-${i}`} hover={{ backgroundColor: '#8fc2ff33' }}>
+                    <Svg source={zone(c.largeur, z.haut)} alt={ROLES[z.role].nom} />
+                  </Box>
+                </Button>,
+              ])}
+            </Box>
+          ))}
         </Box>
+        {!compact && !f && (
+          <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, gestes, 7)}</Box>
+        )}
+        {!compact && f && (
+          // Juste la place de la fenêtre : le reste de la carte reste cliquable. Le marché, dessous, s'ouvre par la rangée de boutons.
+          <Box position="absolute" top={0.5} right={1} width="40%">{fenetre(outils, f, donnees, gestes, true)}</Box>
+        )}
       </Box>
     )
-    if (e.props.placement === 'widget') return image
 
     return (
       <Box flexDirection="column" gap={1}>
-        <Text dimColor size="footnote">{bilan}</Text>
-        {image}
-        {estCompact(largeur) && occupes > 0 && (
-          <Box flexDirection="column" gap={1}>
-            <Text weight="semibold">Au travail</Text>
-            {agents.flatMap(l =>
-              l.actifs.map(a => {
-                const seul = lignesAgents({ ...v, actifs: { [a.id]: a } }).find(x => x.role === a.role) ?? l
-                return (
-                  <Box flexDirection="column">
-                    <Text color={ROLES[l.role].couleur} weight="semibold">
-                      {ROLES[l.role].nom} · {couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 60)}
-                    </Text>
-                    <Text size="footnote">{couper(seul.fait, 90)}</Text>
-                    {seul.total > 0 && (
-                      <Progress label="Tâches" value={seul.faites} max={seul.total} valueText={fraction(seul)} color={ROLES[l.role].couleur} />
-                    )}
-                  </Box>
-                )
-              }),
-            )}
-          </Box>
-        )}
-        {estCompact(largeur) && (
-          <Box flexDirection="column">
-            <Text weight="semibold">Tickets</Text>
-            {tickets.length === 0 && <Text dimColor>Aucun ticket en cours.</Text>}
-            {tickets.map(l => (
-              <Box justifyContent="space-between" gap={1}>
-                <Text weight={l.actif ? 'semibold' : 'regular'}>{l.cle} · {couper(l.titre, 40)}</Text>
-                <Text dimColor>{l.ou} · {fraction(l)}</Text>
-              </Box>
-            ))}
-          </Box>
-        )}
+        <Box justifyContent="space-between" gap={1}>
+          <Text dimColor size="footnote">{bilan}</Text>
+          <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+        </Box>
+        {carte}
+        {compact && !f && occupes > 0 && auTravail(outils, v)}
+        {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12))}
       </Box>
     )
   })

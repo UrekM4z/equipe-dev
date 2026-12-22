@@ -1,8 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { MAX_SVG, decor, vie } from './dessin'
-import { VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
+import { COLONNES, MAX_SVG, decor, vie } from './dessin'
+import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
+import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -41,6 +42,32 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (contenu === undefined) throw new Error('ENOENT')
     return { value: { kind: 'file', size: contenu.length, mtimeMs: 1, isLink: false } }
   })
+  on('fs.write', (_, e) => {
+    tous[chemin(e.path)] = e.text
+    return { value: undefined } as never
+  })
+  on('fs.remove', (_, e) => {
+    delete tous[chemin(e.path)]
+    return { value: undefined } as never
+  })
+  const garde: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: garde[e.key] }) as never)
+  on('store.set', (_, e) => {
+    garde[e.key] = e.value
+    return { value: undefined } as never
+  })
+  const envois: { a?: string; texte: string }[] = []
+  on('session.send', (_, e) => {
+    envois.push({ a: e.to, texte: e.text })
+    return { isDelivered: true }
+  })
+  on('prompt.submit', (_, e) => {
+    envois.push({ texte: e.text })
+    return { text: e.text }
+  })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.id', () => ({ value: 'session-1' }))
   on('session.root', () => ({ value: '/projet' }))
   on('vcs.detect', () => ({
     vcs: 'git', root: '/projet', mainRoot: '/projet', revision: null, branch: 'main', defaultBranch: 'main',
@@ -66,9 +93,10 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
     return { result: {} }
   })
-  return { agents, ouverts, tous, horloge }
+  return { agents, ouverts, tous, horloge, envois, garde }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
+const ETAT = '/maison/.claude/arene/projets/moi_village'
 const PROVIDER = { plugin: 'equipe-dev', tier: 'user' } as const
 const lancer = ($: Moteur, subagentType: string, description: string, prompt = '') =>
   $.agent.spawn({
@@ -203,4 +231,192 @@ test('règles : clé, tâches, file, dessin', () => {
     expect(svg).toContain('&lt;b&gt;&amp;&quot; piège')
   }
   expect(decor('A'.repeat(91000)).length <= MAX_SVG).toBe(true)
+})
+
+const monter = ($: Moteur, bodyColumns = 60) =>
+  $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns } })
+type Ui = Awaited<ReturnType<typeof monter>>
+const textes = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+const champ = async (ui: Ui) => String((await ui.find({ type: 'Input' }))?.key)
+
+test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux largeurs', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    for (const [i, c] of COLONNES.entries()) for (const z of c.zones) {
+      await ui.press({ key: `zone-${z.role}-${i}` })
+      expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeDefined()
+      await ui.press({ key: 'fermer' })
+    }
+    expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  const zones = COLONNES.flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
+  // Un seul endroit cliquable par personnage.
+  expect(zones.map(z => z.role).sort()).toEqual(['backend', 'frontend', 'lead', 'reviewer', 'testeur'])
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    for (const z of zones) {
+      await ui.press({ key: z.key })
+      expect(await textes(ui)).toContain(`${ROLES[z.role].emoji} ${ROLES[z.role].nom}`)
+      expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
+    }
+    if (colonnes === 140) {
+      await ui.press({ key: 'aller-frontend' })
+      expect(await textes(ui)).toContain('🔥 Forgeron')
+    }
+    await ui.press({ key: 'fermer' })
+    await ui.unmount()
+  }
+})
+
+test('les fenêtres se dessinent sur toutes les surfaces', async ($, on) => {
+  const m = monde(on)
+  m.tous[`${ETAT}/contexte.json`] = '{"date":"2026-12-22","commit":"abcdef","fichiers":["Makefile"]}'
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANNEAU, surface })
+    await ui.press({ key: 'ticket-VIL-1' })
+    await ui.press({ key: 'parler-backend' })
+    expect((await ui.findAll({ type: 'Input' })).length).toBe(1)
+    await ui.press({ key: 'fermer' })
+    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'parler-au-chef' })
+    await ui.press({ key: 'onglet-veille' })
+    await ui.press({ key: 'onglet-projet' })
+    const vu = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+    expect(vu).toContain('Makefile')
+    await ui.press({ key: 'fermer' })
+    await ui.unmount()
+  }
+})
+
+test('parler au Chef : le message part une fois, sa réponse revient dans le fil', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.input({ key: await champ(ui), text: 'Où en est-on ?' })
+  expect(m.envois).toEqual([{ texte: 'Où en est-on ?' }])
+  await $.turn.start({ text: 'Où en est-on ?', turnId: 't1' } as never)
+  await $.turn.complete({ turnId: 't1', answer: 'Deux tickets en cours.', reason: 'answer', isAborted: false, durationMs: 1 } as never)
+  const vu = await textes(ui)
+  expect(vu).toContain('Deux tickets en cours.')
+  expect(vu.split('Où en est-on ?').length).toBe(2)
+  // La conversation générale n'est pas gardée d'une session à l'autre.
+  expect(JSON.stringify(m.garde)).not.toContain('Où en est-on')
+  await ui.unmount()
+})
+
+test('le bouton Envoyer envoie le texte tapé, et rien quand le champ est vide', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'envoyer' })
+  expect(m.envois).toEqual([])
+  await ui.input({ key: await champ(ui), text: 'Bonjour', kind: 'change' })
+  await ui.press({ key: 'envoyer' })
+  await ui.press({ key: 'envoyer' })
+  expect(m.envois).toEqual([{ texte: 'Bonjour' }])
+  await ui.unmount()
+})
+
+test('une commande tapée au Chef est lancée comme une commande', async ($, on) => {
+  const m = monde(on)
+  on('command.run', { command: 'equipe-dev:ronde' }, (_, e) => {
+    m.envois.push({ texte: `commande ${e.command} ${e.args}` })
+    return { text: '' }
+  })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.input({ key: await champ(ui), text: '/equipe-dev:ronde VIL-1' })
+  expect(m.envois).toEqual([{ texte: 'commande equipe-dev:ronde VIL-1' }])
+  await ui.unmount()
+})
+
+test('parler à un agent au travail lui parle en direct, son rapport arrive dans le fil gardé', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
+  const ui = await monter($)
+  await ui.press({ key: 'ticket-VIL-1' })
+  await ui.press({ key: 'parler-backend' })
+  await ui.input({ key: await champ(ui), text: 'Ajoute un test' })
+  expect(m.envois.map(e => e.texte)).toEqual(['Ajoute un test'])
+  expect(m.envois[0]?.a).toContain('a1')
+  await $.agent.report({ ...rapport('a1'), text: 'Test ajouté.' })
+  expect(await textes(ui)).toContain('Test ajouté.')
+  expect(JSON.stringify(m.garde)).toContain('Test ajouté.')
+  // Le skill `parler` retrouve l'agent, maintenant terminé.
+  expect(JSON.parse(m.tous[`${ETAT}/agents.json`] ?? '{}')['VIL-1'].backend).toMatchObject({ agentId: 'a1', statut: 'termine', session: 'session-1' })
+  await ui.input({ key: await champ(ui), text: 'Et "la doc" ?' })
+  expect(m.envois[1]).toEqual({ texte: 'Transmets avec /equipe-dev:parler : VIL-1 sorcier "Et ’la doc’ ?"' })
+  await ui.unmount()
+})
+
+test('un agent sans ticket qui finit ne fait pas glisser la discussion sur un autre ticket', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:reviewer', 'Relire la PR 12')
+  const ui = await monter($)
+  await ui.press({ key: 'ticket-a1' })
+  await ui.input({ key: await champ(ui), text: 'Regarde les tests' })
+  expect(m.envois.length).toBe(1)
+  await $.agent.report({ ...rapport('a1'), subagentType: 'equipe-dev:reviewer', text: 'Rien à signaler.' })
+  const vu = await textes(ui)
+  expect(vu).toContain('Rien à signaler.')
+  expect(vu).toContain('terminée')
+  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('la pause de la veille se pose et se retire', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-veille' })
+  await ui.press({ key: 'pause' })
+  expect(`${ETAT}/pause` in m.tous).toBe(true)
+  expect(await textes(ui)).toContain('en pause')
+  await ui.press({ key: 'pause' })
+  expect(`${ETAT}/pause` in m.tous).toBe(false)
+  await ui.unmount()
+})
+
+test('un agents.json illisible n’est jamais écrasé', async ($, on) => {
+  const m = monde(on, { [`${ETAT}/agents.json`]: '{"VIL' })
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
+  await m.horloge.advance(2000)
+  expect(m.tous[`${ETAT}/agents.json`]).toBe('{"VIL')
+})
+
+test('règles : sujets, envois, passages, veille', () => {
+  const tickets = lireTickets(FILE) ?? []
+  const v = { ...VIDE, tickets }
+  expect(sujetsDe('lead', v, {}).map(s => s.id)).toEqual([GENERAL, 'VIL-1', 'VIL-2'])
+  const passe = { agentId: 'x', statut: 'termine', session: 's', date: '2026-01-01' } as const
+  expect(sujetsDe('backend', v, { 'VIL-1': { backend: passe } }).map(s => `${s.id} ${s.statut}`)).toEqual(['VIL-2 avenir', 'VIL-1 termine'])
+  expect(envoiDe('lead', { id: 'VIL-2', libelle: '', statut: 'avenir' }, 'go')).toEqual({ par: 'conversation', texte: '[VIL-2] go' })
+  const general = { id: GENERAL, libelle: '', statut: 'general' } as const
+  expect(envoiDe('lead', general, '/equipe-dev:ronde VIL-1')).toEqual({ par: 'commande', commande: 'equipe-dev:ronde', args: 'VIL-1' })
+  const passages = { 'VIL-1': { backend: passe } }
+  expect(noterPassages(passages, VIDE, [], 's', 'd')).toBe(passages)
+  let fils = {}
+  for (let i = 0; i < 50; i++) fils = ajouterMessage(fils, 'a|b', { de: 'moi', texte: `m${i}`, heure: 0 })
+  expect((fils as Record<string, unknown[]>)['a|b']?.length).toBe(40)
+  const json = JSON.stringify({ etat: 'active', derniere: '2026-12-22T11:00:00+01:00', intervalle: 120, jira: { etat: 'OK', suivis: 3 } })
+  const t = Date.parse('2026-12-22T10:00:00Z')
+  expect(lireVeille(json, t + 60_000)).toMatchObject({ active: true, sources: [{ nom: 'Jira', suivis: 3 }] })
+  expect(lireVeille(json, t + 3_600_000)?.active).toBe(false)
+  expect(lireVeille('{"et', t)).toBeUndefined()
 })
