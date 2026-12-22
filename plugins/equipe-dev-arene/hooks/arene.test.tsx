@@ -3,7 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { COLONNES, MAX_SVG, decor, vie } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
-import { VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
+import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -250,6 +250,28 @@ test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux la
       await ui.press({ key: 'fermer' })
     }
     expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  const zones = COLONNES.flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
+  // Un seul endroit cliquable par personnage.
+  expect(zones.map(z => z.role).sort()).toEqual(['backend', 'frontend', 'lead', 'reviewer', 'testeur'])
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    for (const z of zones) {
+      await ui.press({ key: z.key })
+      expect(await textes(ui)).toContain(`${ROLES[z.role].emoji} ${ROLES[z.role].nom}`)
+      expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
+    }
+    if (colonnes === 140) {
+      await ui.press({ key: 'aller-frontend' })
+      expect(await textes(ui)).toContain('🔥 Forgeron')
+    }
+    await ui.press({ key: 'fermer' })
     await ui.unmount()
   }
 })

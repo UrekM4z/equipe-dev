@@ -35,8 +35,23 @@ export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
 
 type Donnees = { v: Village; fils: Fils; projet: Projet }
 
-export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
-  return f.type === 'ticket' ? fenetreTicket(o, f.cle, d, g) : fenetreAgent(o, f, d, g)
+/** `surCarte` : la fenêtre cache une partie de la carte, elle porte alors de quoi aller chez chaque personnage. */
+export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes, surCarte = false) {
+  const contenu = f.type === 'ticket' ? fenetreTicket(o, f.cle, d, g) : fenetreAgent(o, f, d, g)
+  if (!surCarte) return contenu
+  const { Box, Button } = o
+  return (
+    <Box flexDirection="column" gap={0.5} width="100%">
+      <Box gap={0.5} flexWrap="wrap" padding={0.5} borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
+        {(Object.keys(ROLES) as Role[]).map(r => (
+          <Button key={`aller-${r}`} variant={f.type === 'agent' && f.role === r ? 'primary' : 'secondary'} onPress={() => g.ouvrir(fenetreDe(r))}>
+            {`${ROLES[r].emoji} ${ROLES[r].nom}`}
+          </Button>
+        ))}
+      </Box>
+      {contenu}
+    </Box>
+  )
 }
 
 function cadre({ Box, Text, Button }: Outils, titre: string, detail: string, g: Gestes, contenu: unknown) {

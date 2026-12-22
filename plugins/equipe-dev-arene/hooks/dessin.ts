@@ -7,10 +7,10 @@ import type { LigneAgent } from './etat'
 /** Limite du moteur pour un dessin SVG. */
 export const MAX_SVG = 131072
 
-/** Position du bâtiment, puis étiquette : milieu, bord posé en y, et sens. */
-const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number; dessus?: true }> = {
+/** Position du bâtiment, puis étiquette dessous : milieu et bord haut. */
+const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number }> = {
   lead: { x: 196, y: 472, ex: 199, ey: 533 },
-  frontend: { x: 434, y: 342, ex: 222, ey: 304, dessus: true },
+  frontend: { x: 434, y: 342, ex: 405, ey: 374 },
   backend: { x: 385, y: 603, ex: 389, ey: 663 },
   testeur: { x: 581, y: 469, ex: 581, ey: 527 },
   reviewer: { x: 810, y: 477, ex: 866, ey: 537 },
@@ -78,7 +78,7 @@ function etiquette(l: LigneAgent, k: number, compact: boolean): string {
   const w = gauche + Math.max(...lignes.map(i => large(i.s, t) + (i.barre ? 74 * k : 0))) + 10 * k
   const h = lignes.length * t * 1.35 + 11 * k
   const x = Math.min(Math.max(place.ex - w / 2, 6), 1074 - w)
-  const y = place.dessus ? place.ey - h : Math.min(place.ey, 774 - h)
+  const y = Math.min(place.ey, 774 - h)
   return (
     `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(12 * k)}" ${VERRE}/>` +
     (r ? anneau(x + 9 * k + r, y + h / 2, r, couleur, l) : '') +
@@ -143,14 +143,13 @@ export function vie(v: Village, images: Record<string, string>, largeur: number)
 }
 
 /**
- * Zones cliquables posées sur la carte, en colonnes : `vide` puis `haut`, en pourcentage de la carte.
+ * Zones cliquables posées sur la carte, une par personnage (bâtiment et étiquette), en colonnes : `vide` puis `haut`, en pourcentage de la carte.
  * Tout est relatif à la carte, donc aligné quelle que soit la taille du panneau ou de la police.
  */
 export const COLONNES: { largeur: number; zones: { role: Role; vide: number; haut: number }[] }[] = [
   { largeur: 7, zones: [] },
-  // L'étiquette de la forge est à gauche de son bâtiment, au-dessus du château.
-  { largeur: 21, zones: [{ role: 'frontend', vide: 31, haut: 9 }, { role: 'lead', vide: 4, haut: 32 }] },
-  { largeur: 19, zones: [{ role: 'frontend', vide: 26, haut: 22 }, { role: 'backend', vide: 14, haut: 31 }] },
+  { largeur: 21, zones: [{ role: 'lead', vide: 44, haut: 32 }] },
+  { largeur: 19, zones: [{ role: 'frontend', vide: 26, haut: 34 }, { role: 'backend', vide: 2, haut: 31 }] },
   { largeur: 17, zones: [{ role: 'testeur', vide: 50, haut: 27 }] },
   { largeur: 22, zones: [{ role: 'reviewer', vide: 51, haut: 26 }] },
 ]

@@ -429,12 +429,8 @@ export const register: Register = on => {
           <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, gestes, 7)}</Box>
         )}
         {!compact && f && (
-          <Box
-            position="absolute" top={0} left={0} right={0} bottom={0} padding={1} alignItems="flex-start"
-            justifyContent={f.type === 'agent' && (f.role === 'testeur' || f.role === 'reviewer') ? 'flex-start' : 'flex-end'}
-          >
-            <Box width="48%">{fenetre(outils, f, donnees, gestes)}</Box>
-          </Box>
+          // Juste la place de la fenêtre : le reste de la carte reste cliquable. Le marché, dessous, s'ouvre par la rangée de boutons.
+          <Box position="absolute" top={0.5} right={1} width="40%">{fenetre(outils, f, donnees, gestes, true)}</Box>
         )}
       </Box>
     )
