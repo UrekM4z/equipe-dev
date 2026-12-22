@@ -1,18 +1,20 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Fenetre, Message, Projet, Role, Village } from '../types'
+import type { Actif, Demande, Envoi, Fenetre, Message, Projet, Role, Sources, Village } from '../types'
 import { COLONNES, decor, estCompact, resume, vie, zone } from './dessin'
 import {
   GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
 } from './discussion'
 import type { Sujet } from './discussion'
 import {
-  ROLES, VIDE, actionDe, cleDans, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
 } from './etat'
 import type { LigneAgent } from './etat'
 import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
+import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
+import type { Reglages } from './sources'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
@@ -21,7 +23,8 @@ const PX_COLONNE = 8
 const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-1' })
 const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { shape: 'fils-1' })
 const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
-const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-1' })
+const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
+const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
 
 const IMAGES = ['vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
@@ -44,27 +47,25 @@ async function sansGener($: EngineInterface, travail: () => Promise<unknown>) {
 
 // --- La file de tickets : <état>/tickets.json, écrit par equipe-ticket (voir plugins/equipe-dev/scripts/commun.sh) ---
 
-/** Le dossier d'état du projet, calculé comme dans commun.sh. */
-async function dossierEtat($: EngineInterface): Promise<string | undefined> {
+type Lieu = { dossier: string; arene: string; racine: string; reglages: Reglages }
+
+/** Le projet ouvert : ses réglages et son dossier d'état, calculé comme dans commun.sh. */
+async function lieu($: EngineInterface): Promise<Lieu | undefined> {
   const maison = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
   const arene = (await $.env.get('EQUIPE_ARENE')) ?? (maison && `${maison}/.claude/arene`)
   const copie = await $.vcs.detect({ path: await $.session.root() })
   if (!arene || !copie) return undefined
   const racine = copie.mainRoot ?? copie.root
-  let depot = await $.fs
-    .read(`${racine}/.claude/arene.json`)
-    .then(s => String((JSON.parse(s) as { github?: { depot?: string } }).github?.depot ?? ''))
-    .catch(() => '')
-  if (!depot || depot.includes('<')) {
-    depot = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(copie.remote ?? '')?.[1] ?? ''
-  }
-  if (depot) return `${arene}/projets/${depot.replace(/\//g, '_')}`
+  const reglages = lireReglages(await $.fs.read(`${racine}/.claude/arene.json`).catch(() => ''))
+  const depot = reglages.depot || depotValide(/github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(copie.remote ?? '')?.[1] ?? '')
+  const ici = { arene, racine, reglages: { ...reglages, depot } }
+  if (depot) return { ...ici, dossier: `${arene}/projets/${depot.replace(/\//g, '_')}` }
   // Sans dépôt GitHub, le nom est <dossier>-<somme de contrôle> : on ne le prend que s'il est seul.
   const debut = `${racine.split(/[\\/]/).pop()}-`
   const noms = (await $.fs.list(`${arene}/projets`).catch(() => []))
     .map(f => f.name)
     .filter(nom => nom.startsWith(debut) && /^\d+$/.test(nom.slice(debut.length)))
-  return noms.length === 1 ? `${arene}/projets/${noms[0]}` : undefined
+  return noms.length === 1 ? { ...ici, dossier: `${arene}/projets/${noms[0]}` } : undefined
 }
 
 let derniereLecture = ''
@@ -83,8 +84,9 @@ async function relever($: EngineInterface) {
       const partis = ids.filter(id => !vivants.has(id))
       if (partis.length > 0) await partir($, partis)
     }
-    const etat = await dossierEtat($)
-    if (!etat) return
+    const ici = await lieu($)
+    if (!ici) return
+    const etat = ici.dossier
     const fichier = `${etat}/tickets.json`
     const stat = await $.fs.stat(fichier).catch(() => undefined)
     const marque = `${fichier} ${stat?.mtimeMs} ${stat?.size}`
@@ -100,14 +102,14 @@ async function relever($: EngineInterface) {
       const cle = (await $.fs.read(`${etat}/garde/${id}`).catch(() => '')).trim()
       if (cle) await update($, village, v => modifier(v, id, { cle }))
     }
-    await releverProjet($, etat)
+    await releverProjet($, ici)
   } finally {
     releveEnCours = false
   }
 }
 
 /** Ce que la veille, la ronde et les agents ont laissé dans le dossier d'état. */
-async function releverProjet($: EngineInterface, dossier: string) {
+async function releverProjet($: EngineInterface, { dossier, reglages }: Lieu) {
   const lire = (nom: string) => $.fs.read(`${dossier}/${nom}`).catch(() => '')
   const [veille, journal, contexte] = await Promise.all([lire('veille.json'), lire('journal.json'), lire('contexte.json')])
   const pause = await $.fs.stat(`${dossier}/pause`).then(() => true, () => false)
@@ -115,7 +117,7 @@ async function releverProjet($: EngineInterface, dossier: string) {
   const lueVeille = veille ? lireVeille(veille, await $.clock.now()) : undefined
   const lu = lireContexte(contexte)
   const suivant: Projet = {
-    dossier, passages, pause, journal: lireJournal(journal),
+    dossier, passages, pause, journal: lireJournal(journal), depot: reglages.depot, site: reglages.site, autres: reglages.autres,
     ...(lueVeille ? { veille: lueVeille } : {}), ...(lu ? { contexte: lu } : {}),
   }
   // Rien de neuf : on ne redessine pas.
@@ -144,6 +146,94 @@ const noter = ($: EngineInterface, dossier: string, finis: readonly Actif[]) =>
     return apres
   })
 
+// --- Jira et GitHub, en lecture seule ---
+
+type Reponse<T> = { etat: string; liste?: T[] }
+const raison = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+async function gh($: EngineInterface, args: readonly string[]): Promise<{ sortie?: string; etat: string }> {
+  try {
+    const r = await $.process.run(['gh', ...args], { timeoutMs: 30_000 })
+    if (r.exitCode === 0) return { sortie: r.stdout, etat: '' }
+    return { etat: /auth|login/i.test(r.stderr) ? 'GitHub : connecte-toi avec gh auth login.' : 'GitHub n’a pas répondu.' }
+  } catch {
+    return { etat: 'GitHub : la commande gh est introuvable ou trop lente.' }
+  }
+}
+
+async function lireTicketsSource($: EngineInterface, { arene, reglages: r }: Lieu): Promise<Reponse<Sources['tickets']['liste'][number]>> {
+  if (r.source === 'github') {
+    if (!r.depot) return { etat: 'Pas de dépôt GitHub.' }
+    const { sortie, etat } = await gh($, ['api', '-X', 'GET', `repos/${r.depot}/issues`, '-f', 'state=open', '-f', `labels=${r.label}`, '-f', 'per_page=50'])
+    const liste = sortie === undefined ? undefined : lireIssues(sortie)
+    return liste ? { etat: '', liste } : { etat: etat || 'Réponse de GitHub illisible.' }
+  }
+  if (r.source === 'aucune') return { etat: 'Aucune source de tickets : lance /equipe-dev:configurer.' }
+  if (!r.site || !r.jql) return { etat: 'Jira mal configuré : voir jira.site et jira.jql dans .claude/arene.json.' }
+  const secrets = await $.fs.read(`${arene}/secrets.json`).then(s => JSON.parse(s) as Record<string, unknown>).catch(() => ({}) as Record<string, unknown>)
+  const email = (await $.env.get('JIRA_EMAIL')) || secrets.jira_email
+  const jeton = (await $.env.get('JIRA_API_TOKEN')) || secrets.jira_token
+  if (typeof email !== 'string' || typeof jeton !== 'string' || !email || !jeton || jeton.startsWith('<')) {
+    return { etat: 'Jira non configuré sur cette machine : il manque ~/.claude/arene/secrets.json.' }
+  }
+  try {
+    // Pas de redirection suivie : le jeton ne doit aller nulle part ailleurs.
+    const rep = await $.http.fetch(urlJira(r.site, r.jql), {
+      headers: { Authorization: `Basic ${btoa(`${email}:${jeton}`)}`, Accept: 'application/json' }, redirect: 'manual',
+    })
+    if (rep.status === 401 || rep.status === 403) return { etat: `Jira refuse le jeton (${rep.status}).` }
+    if (!rep.ok) return { etat: `Jira a répondu ${rep.status} : vérifie jira.jql.` }
+    const liste = lireJira(rep.text)
+    return liste ? { etat: '', liste } : { etat: 'Réponse de Jira illisible.' }
+  } catch {
+    return { etat: 'Jira est injoignable.' }
+  }
+}
+
+async function lirePrsSource($: EngineInterface, { reglages: { depot } }: Lieu): Promise<Reponse<Sources['prs']['liste'][number]>> {
+  if (!depot) return { etat: 'Pas de dépôt GitHub.' }
+  const { sortie, etat } = await gh($, [
+    'pr', 'list', '--repo', depot, '--state', 'open', '--limit', '50',
+    '--json', 'number,title,author,headRefName,isDraft,statusCheckRollup,reviewDecision',
+  ])
+  const liste = sortie === undefined ? undefined : lirePrs(sortie)
+  return liste ? { etat: '', liste } : { etat: etat || 'Réponse de GitHub illisible.' }
+}
+
+let relecture = false
+/** Relit Jira et GitHub. Sans `force`, seulement si les données ont plus de deux minutes. Une panne garde l'ancienne liste. */
+async function relireSources($: EngineInterface, force: boolean) {
+  if (relecture) return
+  relecture = true
+  try {
+    const ici = await lieu($)
+    if (!ici) return
+    const fichier = `${ici.dossier}/sources.json`
+    let avant = await read($, sources)
+    if (!avant.date) avant = lireCache(await $.fs.read(fichier).catch(() => '')) ?? avant
+    if (!force && (await $.clock.now()) - avant.date < FRAICHEUR) {
+      await update($, sources, () => avant)
+      return
+    }
+    await update($, sources, () => ({ ...avant, enCours: true }))
+    const [tickets, prs, moi] = await Promise.all([
+      lireTicketsSource($, ici),
+      lirePrsSource($, ici),
+      avant.moi || gh($, ['api', 'user', '--jq', '.login']).then(r => (r.sortie ?? '').trim()),
+    ])
+    const suivant: Sources = {
+      date: await $.clock.now(), enCours: false, moi,
+      tickets: { etat: tickets.etat, liste: tickets.liste ?? avant.tickets.liste },
+      prs: { etat: prs.etat, liste: prs.liste ?? avant.prs.liste },
+    }
+    await update($, sources, () => suivant)
+    await $.fs.write(fichier, JSON.stringify(suivant))
+  } finally {
+    relecture = false
+    await update($, sources, s => (s.enCours ? { ...s, enCours: false } : s))
+  }
+}
+
 // --- Les discussions ---
 
 const cleStore = (dossier: string) => `fils:${dossier}`
@@ -168,12 +258,20 @@ async function envoyer($: EngineInterface, role: Role, sujet: Sujet, texte: stri
   if (!texte.trim()) return
   brouillon = ''
   const fil = cleFil(role, sujet.id)
-  const envoi = envoiDe(role, sujet, texte)
-  const echec = (raison: string) => sansGener($, () => dire($, fil, 'info', `Pas envoyé : ${raison}`))
+  await expedier($, fil, envoiDe(role, sujet, texte), texte)
+}
+
+/** Envoie, et note dans le fil ce qui est parti ou pourquoi ça n'est pas parti. */
+async function expedier($: EngineInterface, fil: string, envoi: Envoi, texte: string) {
+  const echec = (pourquoi: string) =>
+    sansGener($, async () => {
+      await update($, ouverte, o => (o.annonce ? { ...o, annonce: `⚠ Pas envoyé : ${pourquoi}` } : o))
+      await dire($, fil, 'info', `Pas envoyé : ${pourquoi}`)
+    })
   if (envoi.par === 'agent') {
     await dire($, fil, 'moi', texte)
     const r = await $.session.send({ to: { agentId: envoi.agentId }, text: envoi.texte }).catch((e: unknown) => ({
-      isDelivered: false as const, reason: e instanceof Error ? e.message : String(e),
+      isDelivered: false as const, reason: raison(e),
     }))
     if (!r.isDelivered) await echec(r.reason)
     return
@@ -181,22 +279,30 @@ async function envoyer($: EngineInterface, role: Role, sujet: Sujet, texte: stri
   if (envoi.par === 'commande') {
     await dire($, fil, 'moi', texte)
     // Sa réponse arrive par le tour qu'elle lance, dans le fil général. On n'attend pas : elle passe après le tour en cours.
-    void $.command.run({ command: envoi.commande, args: envoi.args }).catch((e: unknown) => echec(e instanceof Error ? e.message : String(e)))
+    void $.command.run({ command: envoi.commande, args: envoi.args }).catch((e: unknown) => echec(raison(e)))
     return
   }
   const attente = { fil, texte: envoi.texte }
   attentes.push(attente)
-  const oublier = (raison: string) => {
+  const oublier = (pourquoi: string) => {
     attentes = attentes.filter(a => a !== attente)
-    return echec(raison)
+    return echec(pourquoi)
   }
   // On n'attend pas l'envoi : la conversation peut être occupée un long moment.
   const parti = $.prompt.submit({ text: envoi.texte, asUser: true, consent: 'Message écrit dans le village' })
   void parti.then(
     r => (r.drop === undefined ? undefined : oublier(r.drop)),
-    (e: unknown) => oublier(e instanceof Error ? e.message : String(e)),
+    (e: unknown) => oublier(raison(e)),
   )
   await dire($, fil, 'moi', texte)
+}
+
+/** L'action confirmée part ; la fenêtre revient à sa page, plus rien n'est coché. */
+async function confirmer($: EngineInterface, f: Fenetre, demande: Demande) {
+  brouillon = ''
+  const { demande: _, coches: __, ...suite } = f
+  await update($, ouverte, () => ({ ouverte: suite as Fenetre, annonce: `✅ Demande envoyée : ${apercu(demande.envoi)}` }))
+  await expedier($, demande.fil ?? cleFil('lead', GENERAL), demande.envoi, apercu(demande.envoi))
 }
 
 async function basculerPause($: EngineInterface) {
@@ -348,20 +454,35 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
     const v: Village = await read($, village)
-    const { ouverte: f } = await read($, ouverte)
-    const donnees = { v, fils: await read($, fils), projet: await read($, projet) }
+    const { ouverte: f, annonce } = await read($, ouverte)
+    const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), maintenant: await $.clock.now() }
     const outils = $.ui.resolve(e)
     const gestes: Gestes = {
       ouvrir: (suivante: Fenetre | undefined) => {
         brouillon = ''
+        const { onglet } = suivante?.type === 'agent' ? suivante : { onglet: undefined }
+        if (onglet === 'quetes' || onglet === 'prs' || onglet === 'tests') void sansGener($, () => relireSources($, false))
         return update($, ouverte, () => (suivante ? { ouverte: suivante } : {}))
       },
+      changer: suivante => update($, ouverte, () => ({ ouverte: suivante })),
+      demander: (depuis, faire) => {
+        const demande = faire(brouillon)
+        return update($, ouverte, () => ({ ouverte: { ...depuis, demande } }))
+      },
+      confirmer: demande => (f ? sansGener($, () => confirmer($, f, demande)) : Promise.resolve()),
+      relire: () => sansGener($, () => relireSources($, true)),
       ecrire: texte => {
         brouillon = texte
       },
       envoyer: (role, sujet, texte) => sansGener($, () => envoyer($, role, sujet, texte ?? brouillon)),
       pause: () => sansGener($, () => basculerPause($)),
     }
+    const bandeau = annonce ? (
+      <outils.Box justifyContent="space-between" gap={1}>
+        <outils.Text>{couper(annonce, 160)}</outils.Text>
+        <outils.Button key="fermer-annonce" onPress={() => update($, ouverte, o => (o.ouverte ? { ouverte: o.ouverte } : {}))}>✕</outils.Button>
+      </outils.Box>
+    ) : null
     const agents = lignesAgents(v)
     const tickets = lignesTickets(v)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)
@@ -384,6 +505,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           <Text dimColor>{bilan}</Text>
+          {bandeau}
           <Box>{forge}{arbre}</Box>
           <Box justifyContent="center">{chateau}</Box>
           <Box>{arene}{marche}</Box>
@@ -441,6 +563,7 @@ export const register: Register = on => {
           <Text dimColor size="footnote">{bilan}</Text>
           <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
         </Box>
+        {bandeau}
         {carte}
         {compact && !f && occupes > 0 && auTravail(outils, v)}
         {compact && (f ? fenetre(outils, f, donnees, gestes) : listeTickets(outils, v, gestes, 12))}

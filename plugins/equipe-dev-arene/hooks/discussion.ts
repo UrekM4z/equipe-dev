@@ -1,9 +1,9 @@
 // Fils de discussion, sujets et veille, sans accès au moteur : tout est testable directement.
-import type { Fils, Message, Passages, Projet, Role, Veille, Village } from '../types'
+import type { Envoi, Fils, Message, Passages, Projet, Role, Veille, Village } from '../types'
 import { couper } from './etat'
 
 export const GENERAL = 'general'
-export const PROJET_VIDE: Projet = { dossier: '', passages: {}, pause: false, journal: [] }
+export const PROJET_VIDE: Projet = { dossier: '', depot: '', site: '', autres: true, passages: {}, pause: false, journal: [] }
 
 const MAX_MESSAGES = 40
 const MAX_FILS = 60
@@ -50,10 +50,7 @@ export function sujetsDe(role: Role, v: Village, passages: Passages): Sujet[] {
   return sujets.slice(0, 8)
 }
 
-export type Envoi =
-  | { par: 'agent'; agentId: string; texte: string }
-  | { par: 'conversation'; texte: string }
-  | { par: 'commande'; commande: string; args: string }
+export type { Envoi }
 
 /** Où part un message : à l'agent s'il travaille, sinon dans la conversation. */
 export function envoiDe(role: Role, sujet: Sujet, message: string): Envoi {

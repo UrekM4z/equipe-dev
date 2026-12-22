@@ -1,26 +1,29 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Fenetre, Fils, Message, Onglet, Projet, Role, Tache, Village } from '../types'
+import type { Demande, Fenetre, Fils, Message, Onglet, Projet, Role, Sources, Tache, Village } from '../types'
+import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
+import { BLEU, BORD, CLAIR, DOUX, FOND, LIGNE } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
 import type { Sujet } from './discussion'
 import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
-export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress'>
+export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress' | 'Link'>
 
 export type Gestes = {
   ouvrir: (f: Fenetre | undefined) => Promise<unknown>
   ecrire: (texte: string) => void
   envoyer: (role: Role, sujet: Sujet, texte?: string) => Promise<unknown>
   pause: () => Promise<unknown>
+  /** Change la fenêtre sans perdre le texte en cours de saisie. */
+  changer: (f: Fenetre) => Promise<unknown>
+  /** Montre l'action et attend la confirmation. `faire` reçoit la consigne tapée. */
+  demander: (f: Fenetre, faire: (consigne: string) => Demande) => Promise<unknown>
+  confirmer: (d: Demande) => Promise<unknown>
+  relire: () => Promise<unknown>
 }
 
-const FOND = '#131d34'
-const LIGNE = '#22304f'
-const BORD = '#5b6f96'
-const CLAIR = '#eef4ff'
-const DOUX = '#b4c3de'
 const PASTILLE: Record<Sujet['statut'], string> = { general: '💬', encours: '🔵', avenir: '🟡', termine: '🟢' }
 const ETAT: Record<Sujet['statut'], string> = { general: '', encours: ' · en cours', avenir: ' · à venir', termine: ' · terminé' }
 
@@ -29,15 +32,24 @@ const heure = (ms: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+/** Les pages de chaque personnage ; la première s'ouvre par défaut. */
+const ONGLETS: Record<Role, [Onglet, string][]> = {
+  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet']],
+  frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier un ticket']],
+  backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier un ticket']],
+  testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion']],
+  reviewer: [['prs', '🔎 PR'], ['discussion', '💬 Discussion']],
+}
+
 export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
-  type: 'agent', role, onglet: 'discussion', ...(sujet ? { sujet } : {}),
+  type: 'agent', role, onglet: sujet ? 'discussion' : (ONGLETS[role][0]?.[0] ?? 'discussion'), ...(sujet ? { sujet } : {}),
 })
 
-type Donnees = { v: Village; fils: Fils; projet: Projet }
+export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; maintenant: number }
 
 /** `surCarte` : la fenêtre cache une partie de la carte, elle porte alors de quoi aller chez chaque personnage. */
 export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes, surCarte = false) {
-  const contenu = f.type === 'ticket' ? fenetreTicket(o, f.cle, d, g) : fenetreAgent(o, f, d, g)
+  const contenu = f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
   if (!surCarte) return contenu
   const { Box, Button } = o
   return (
@@ -78,27 +90,27 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
   const dernier = actifs[actifs.length - 1]
   const repos = f.role === 'lead' ? 'conversation principale' : 'au repos'
   const detail = `${lieu} · ${dernier ? couper(etapesDe(dernier), 60) : repos}`
-  const onglets: [Onglet, string][] = [
-    ['discussion', '💬 Discussion'],
-    ['veille', `🔭 Veille ${d.projet.veille?.active && !d.projet.pause ? '🟢' : '⚪'}`],
-    ['projet', '📚 Projet'],
-  ]
+  const pastille = d.projet.veille?.active && !d.projet.pause ? ' 🟢' : ' ⚪'
+  const { demande, ...suite } = f
+  const page = () => {
+    if (demande) return confirmation(o, { ...f, demande }, g)
+    if (f.onglet === 'quetes') return pageQuetes(o, f, d, g)
+    if (f.onglet === 'prs') return pagePrs(o, f, d, g)
+    if (f.onglet === 'tests') return pageTests(o, f, d, g)
+    if (f.onglet === 'veille') return pageVeille(o, d.projet, g)
+    if (f.onglet === 'projet') return pageProjet(o, d.projet)
+    return discussion(o, f, d, g)
+  }
   return cadre(o, `${emoji} ${nom}`, detail, g, (
     <Box flexDirection="column" gap={1}>
-      {f.role === 'lead' && (
-        <Box gap={1} flexWrap="wrap">
-          {onglets.map(([onglet, libelle]) => (
-            <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...f, onglet })}>
-              {libelle}
-            </Button>
-          ))}
-        </Box>
-      )}
-      {f.role === 'lead' && f.onglet === 'veille'
-        ? pageVeille(o, d.projet, g)
-        : f.role === 'lead' && f.onglet === 'projet'
-          ? pageProjet(o, d.projet)
-          : discussion(o, f, d, g)}
+      <Box gap={1} flexWrap="wrap">
+        {ONGLETS[f.role].map(([onglet, libelle]) => (
+          <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [] })}>
+            {onglet === 'veille' ? libelle + pastille : libelle}
+          </Button>
+        ))}
+      </Box>
+      {page()}
     </Box>
   ))
 }
@@ -180,7 +192,7 @@ function bulle({ Box, Text }: Pick<Outils, 'Box' | 'Text'>, m: Message) {
   const moi = m.de === 'moi'
   return (
     <Box justifyContent={moi ? 'flex-end' : 'flex-start'}>
-      <Box flexDirection="column" flexShrink={1} paddingX={1} backgroundColor={moi ? '#2f5fa0' : LIGNE}>
+      <Box flexDirection="column" flexShrink={1} paddingX={1} backgroundColor={moi ? BLEU : LIGNE}>
         <Text color={CLAIR}>{m.texte.length > 600 ? `${m.texte.slice(0, 600)}…` : m.texte}</Text>
         <Text color={DOUX} size="caption">{moi ? 'Toi · ' : ''}{heure(m.heure)}</Text>
       </Box>
@@ -223,12 +235,16 @@ function pageProjet({ Box, Text }: Outils, p: Projet) {
   )
 }
 
-function fenetreTicket(o: Outils, cle: string, d: Donnees, g: Gestes) {
-  const { Box, Text, Button } = o
+function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Donnees, g: Gestes) {
+  const { Box, Text, Button, Link } = o
+  const { cle } = f
+  if (f.demande) return cadre(o, `📜 ${cle}`, 'À confirmer', g, confirmation(o, { ...f, demande: f.demande }, g))
   const ticket = d.v.tickets.find(t => t.cle === cle)
   const ligne = lignesTickets(d.v).find(l => l.id === cle)
   const presents = Object.values(d.v.actifs).filter(a => a.cle === cle)
   const passes = d.projet.passages[cle] ?? {}
+  const { site, depot } = d.projet
+  const issue = /^GH-(\d+)$/.exec(cle)?.[1]
   const roles = (Object.keys(ROLES) as Role[]).filter(r => r !== 'lead' && (presents.some(a => a.role === r) || passes[r]))
   return cadre(o, `📜 ${cle}${ticket?.pr ? ` · PR #${ticket.pr}` : ''}`, couper(ticket?.titre || ligne?.titre || '', 90), g, (
     <Box flexDirection="column" gap={1}>
@@ -243,7 +259,17 @@ function fenetreTicket(o: Outils, cle: string, d: Donnees, g: Gestes) {
         )
       })}
       {roles.length === 0 && <Text color={DOUX} size="footnote">Aucun agent n’a encore travaillé sur ce ticket.</Text>}
-      <Button key="parler-chef" onPress={() => g.ouvrir(fenetreDe('lead', cle))}>💬 En parler au Chef</Button>
+      <Box gap={1} flexWrap="wrap">
+        {ticket?.etat === 'a-valider' && <Button key="valider" variant="primary" onPress={() => g.demander(f, () => demandeValidation(cle))}>✓ Valider le plan</Button>}
+        {ticket?.pr ? <Button key="relire-pr" onPress={() => g.demander(f, () => demandeRelecture([`#${ticket.pr}`]))}>🔎 Envoyer au Marchand</Button> : null}
+        {ticket?.branche ? <Button key="tester" onPress={() => g.demander(f, () => demandeEssai(cle))}>🧪 Tester</Button> : null}
+        <Button key="parler-chef" onPress={() => g.ouvrir(fenetreDe('lead', cle))}>💬 En parler au Chef</Button>
+      </Box>
+      <Box gap={2}>
+        {site && !issue && ticket ? <Link href={`${site}/browse/${cle}`} label="Voir dans Jira" /> : null}
+        {depot && issue ? <Link href={`https://github.com/${depot}/issues/${issue}`} label="Voir l’issue" /> : null}
+        {depot && ticket?.pr ? <Link href={`https://github.com/${depot}/pull/${ticket.pr}`} label={`Voir la PR #${ticket.pr}`} /> : null}
+      </Box>
     </Box>
   ))
 }

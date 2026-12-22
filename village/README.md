@@ -2,12 +2,15 @@
 
 Un village fantasy qui montre en direct ce que font les agents : chacun a son bâtiment, et les tickets voyagent d'une étape à l'autre.
 
-**État : carte cliquable (lot 1).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
+**État : carte cliquable et actions (lots 1 et 2).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
 Un clic sur un bâtiment ou un ticket ouvre sa fenêtre : discussion avec le Chef ou un agent, état de la veille, contexte du projet.
-Pas encore de tickets Jira ni de PR à lancer depuis le village, de trajets, d'XP, de niveaux, de saisons ni de dragon.
+On peut y choisir des tickets (Jira ou issues GitHub) et des PR, puis lancer une quête, une relecture ou un test. Chaque envoi montre la commande et attend une confirmation.
+Pas encore de trajets, d'XP, de niveaux, de saisons ni de dragon.
 
 - Ouvrir le panneau : `/arene`. Il s'ouvre aussi tout seul au premier agent de l'équipe lancé.
 - Parler au Chef écrit dans la conversation principale. Parler à un agent au travail lui parle en direct ; sinon, le message passe par `/equipe-dev:parler`.
+- Jira et GitHub sont lus à l'ouverture d'une page si les données ont plus de 2 minutes, ou avec ⟳. Le village n'y écrit jamais. Le jeton Jira de `secrets.json` ne part que vers `https://<espace>.atlassian.net`.
+- Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.
 - Les tickets viennent de la file `equipe-ticket` du projet ouvert.

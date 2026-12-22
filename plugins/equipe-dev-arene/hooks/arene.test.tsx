@@ -3,6 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { COLONNES, MAX_SVG, decor, vie } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
+import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
 const PANNEAU = {
@@ -419,4 +420,163 @@ test('règles : sujets, envois, passages, veille', () => {
   expect(lireVeille(json, t + 60_000)).toMatchObject({ active: true, sources: [{ nom: 'Jira', suivis: 3 }] })
   expect(lireVeille(json, t + 3_600_000)?.active).toBe(false)
   expect(lireVeille('{"et', t)).toBeUndefined()
+})
+
+const REGLAGES = {
+  tickets: { source: 'jira' }, github: { depot: 'moi/village', relire_autres: false },
+  jira: { site: 'https://moi.atlassian.net', jql: 'project = VIL' },
+}
+const JIRA = JSON.stringify({
+  issues: ['VIL-1', 'VIL-51', 'VIL-52'].map(key => ({ key, fields: { summary: `Titre ${key}`, issuetype: { name: 'Story' }, status: { name: 'À faire' } } })),
+})
+const PRS = JSON.stringify([
+  { number: 57, title: 'La mienne', author: { login: 'moi' }, headRefName: 'a', isDraft: false, statusCheckRollup: [{ conclusion: 'SUCCESS' }], reviewDecision: '' },
+  { number: 58, title: 'Celle de Léa', author: { login: 'lea' }, headRefName: 'b', isDraft: true, statusCheckRollup: [{ conclusion: 'FAILURE' }], reviewDecision: '' },
+])
+
+/** Le même monde, avec Jira, gh et les commandes de l'équipe. */
+function mondeRelie(on: On, reglages: unknown = REGLAGES, statut = 200) {
+  const m = monde(on, {
+    '/projet/.claude/arene.json': JSON.stringify(reglages),
+    '/maison/.claude/arene/secrets.json': JSON.stringify({ jira_email: 'a@b.c', jira_token: 'SECRET' }),
+  })
+  const appels: { url: string; auth: string }[] = []
+  const reponse = { statut, corps: JIRA }
+  on('http.fetch', (_, e) => {
+    appels.push({ url: e.url, auth: String(e.init?.headers?.Authorization ?? '') })
+    return { value: { status: reponse.statut, ok: reponse.statut === 200, headers: {}, text: reponse.statut === 200 ? reponse.corps : 'non' } } as never
+  })
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('pr') ? PRS : 'moi\n', stderr: '' } }) as never)
+  on('command.run', (_, e) => {
+    if (e.command !== 'arene') m.envois.push({ texte: `/${e.command} ${e.args}` })
+    return { text: '' }
+  })
+  return { ...m, appels, reponse }
+}
+
+test('confier des tickets : rien ne part avant la confirmation', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  // VIL-1 est déjà en cours dans la file : visible, mais pas à cocher.
+  expect(await ui.find({ type: 'Button', key: 'choix-VIL-1' })).toBeUndefined()
+  expect(await textes(ui)).toContain('déjà en cours')
+  await ui.press({ key: 'lancer-quete' })
+  expect(await ui.find({ type: 'Button', key: 'confirmer' })).toBeUndefined()
+  await ui.input({ key: 'consigne-lead', text: 'sans migration', kind: 'change' })
+  await ui.press({ key: 'choix-VIL-51' })
+  await ui.press({ key: 'choix-VIL-52' })
+  await ui.press({ key: 'lancer-quete' })
+  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-51 VIL-52 (consigne : sans migration)')
+  await ui.press({ key: 'annuler' })
+  expect(m.envois).toEqual([])
+  await ui.press({ key: 'lancer-quete' })
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.length).toBe(1)
+  expect(m.envois[0]?.texte).toContain('/equipe-dev:feature VIL-51 VIL-52')
+  expect(await textes(ui)).toContain('Demande envoyée')
+  await ui.unmount()
+})
+
+test('faire relire et tester une PR ; celles des autres restent masquées par défaut', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'zone-reviewer-4' })
+  await ui.press({ key: 'relire' })
+  expect(await textes(ui)).toContain('CI ✅')
+  expect(await textes(ui)).not.toContain('Celle de Léa')
+  await ui.press({ key: 'toutes' })
+  expect(await textes(ui)).toContain('Celle de Léa')
+  await ui.press({ key: 'choix-#57' })
+  await ui.press({ key: 'securite' })
+  await ui.press({ key: 'lancer-review' })
+  await ui.press({ key: 'confirmer' })
+  await ui.press({ key: 'zone-testeur-3' })
+  await ui.press({ key: 'tester-#57' })
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #57 --securite', '/equipe-dev:tester #57'])
+  await ui.unmount()
+})
+
+test('au-delà de huit tickets, un bouton montre les autres', async ($, on) => {
+  const m = mondeRelie(on)
+  m.reponse.corps = JSON.stringify({ issues: Array.from({ length: 13 }, (_, i) => ({ key: `VIL-${i + 60}`, fields: { summary: 'T' } })) })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  expect(await ui.find({ type: 'Button', key: 'choix-VIL-72' })).toBeUndefined()
+  await ui.press({ key: 'tout-voir' })
+  await ui.press({ key: 'choix-VIL-72' })
+  await ui.press({ key: 'lancer-quete' })
+  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-72')
+  await ui.unmount()
+})
+
+test('un plan se valide depuis sa fiche', async ($, on) => {
+  const m = mondeRelie(on)
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-9': { titre: 'Export', etat: 'a-valider', ordre: 1 } } })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'ticket-VIL-9' })
+  await ui.press({ key: 'valider' })
+  expect(m.envois).toEqual([])
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.map(e => e.texte)).toEqual(['[VIL-9] Je valide le plan de VIL-9, tu peux le lancer.'])
+  await ui.unmount()
+})
+
+test('Jira en panne : le message est clair, la liste précédente reste, le jeton n’est écrit nulle part', async ($, on) => {
+  const m = mondeRelie(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  m.reponse.statut = 401
+  await ui.press({ key: 'relire' })
+  const vu = await textes(ui)
+  expect(vu).toContain('Jira refuse le jeton (401)')
+  expect(vu).toContain('VIL-51')
+  const jeton = btoa('a@b.c:SECRET')
+  expect(m.appels[0]?.auth).toBe(`Basic ${jeton}`)
+  const partout = JSON.stringify([m.garde, m.tous[`${ETAT}/sources.json`], vu])
+  expect(partout).not.toContain('SECRET')
+  expect(partout).not.toContain(jeton)
+  await ui.unmount()
+})
+
+test('le jeton ne part jamais vers un autre site qu’Atlassian', async ($, on) => {
+  const m = mondeRelie(on, { ...REGLAGES, jira: { site: 'https://pirate.example', jql: 'x' } })
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-quetes' })
+  await ui.press({ key: 'relire' })
+  expect(m.appels).toEqual([])
+  expect(await textes(ui)).toContain('Jira mal configuré')
+  await ui.unmount()
+})
+
+test('règles : réglages, réponses, commandes', () => {
+  for (const site of ['http://x.atlassian.net', 'https://x.atlassian.net.pirate.fr', 'https://pirate.fr/.atlassian.net', 'https://a@b.atlassian.net', 'https://<espace>.atlassian.net']) {
+    expect(lireReglages(JSON.stringify({ jira: { site } })).site).toBe('')
+  }
+  expect(lireReglages('{"github":{"depot":"--repo/x"}}').depot).toBe('')
+  expect(lireReglages('').autres).toBe(true)
+  // Une clé inattendue n'entre jamais dans une commande.
+  expect(lireJira(JSON.stringify({ issues: [{ key: 'VIL-1 --x', fields: {} }, { key: 'VIL-2', fields: {} }] }))?.map(t => t.cle)).toEqual(['VIL-2'])
+  expect(lireJira('{"errorMessages":[]}')).toBeUndefined()
+  expect(quete('backend', ['VIL-2'], ' a\nb ')).toEqual({ par: 'commande', commande: 'equipe-dev:feature', args: 'VIL-2 (consigne : backend seul, a b)' })
+  expect(relecture(['#1', '#2'], false)).toMatchObject({ args: '#1 #2' })
+  expect(occupe('VIL-1', [], [{ cle: 'VIL-1' }])).toContain('agent')
+  const s = { ...SOURCES_VIDES, moi: 'moi', prs: { etat: '', liste: lirePrs(PRS) ?? [] } }
+  expect(prsVisibles(s, [], false)).toMatchObject({ visibles: [{ n: 57 }], masquees: 1 })
+  expect(prsVisibles(s, [{ cle: 'A', titre: '', etat: '', ordre: 0, branche: 'b' }], false).visibles.length).toBe(2)
+  expect(lireCache('{"date":1}')).toBeUndefined()
 })

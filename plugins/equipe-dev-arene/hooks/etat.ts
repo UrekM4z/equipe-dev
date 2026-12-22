@@ -111,6 +111,7 @@ export function lireTickets(json: string): Ticket[] | undefined {
         etat: texte(t.etat),
         ordre: Number(t.ordre) || 0,
         ...(t.pr ? { pr: Number(t.pr) } : {}),
+        ...(texte(t.branche) ? { branche: texte(t.branche) } : {}),
       }))
       .sort((a, b) => a.ordre - b.ordre)
   } catch {
