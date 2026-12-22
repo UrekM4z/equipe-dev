@@ -3,6 +3,7 @@ import type { TestBody } from 'claude-code/testing'
 
 import { COLONNES, MAX_SVG, decor, vie } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
+import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
 
@@ -237,7 +238,12 @@ test('règles : clé, tâches, file, dessin', () => {
 const monter = ($: Moteur, bodyColumns = 60) =>
   $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns } })
 type Ui = Awaited<ReturnType<typeof monter>>
-const textes = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
+/** Tout le texte affiché, celui de la discussion dessinée compris. */
+const textes = async (ui: Ui) => {
+  const fil = (await ui.findAll({ type: 'Svg' })).filter(x => x.props.isInteractive).map(x => String(x.props.source))
+  const lu = fil.map(x => x.replace(/<style>.*?<\/style>/, '').replace(/<\/text>\s*/g, ' ').replace(/<[^>]*>/g, ''))
+  return [...(await ui.findAll({ type: 'Text' })).map(t => t.text), ...lu].join('\n')
+}
 const champ = async (ui: Ui) => String((await ui.find({ type: 'Input' }))?.key)
 
 test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux largeurs', async ($, on) => {
@@ -311,25 +317,36 @@ test('parler au Chef : le message part une fois, sa réponse revient dans le fil
   await ui.unmount()
 })
 
-test('une longue discussion reste courte, et se lit en entier à la demande', async ($, on) => {
+test('la discussion défile : tous les messages sont là, sans bouton, dans une hauteur limitée', async ($, on) => {
   monde(on)
   await $.session.start(DEMARRAGE)
-  for (const i of [1, 2, 3]) {
+  for (let i = 1; i <= 15; i++) {
     await $.turn.start({ text: `question ${i}`, turnId: `t${i}` } as never)
-    await $.turn.complete({ turnId: `t${i}`, answer: `réponse ${i} ${'mot '.repeat(200)}FIN${i}`, reason: 'answer', isAborted: false, durationMs: 1 } as never)
+    await $.turn.complete({ turnId: `t${i}`, answer: `**réponse ${i}** <b> ${'mot '.repeat(200)}FIN${i}`, reason: 'answer', isAborted: false, durationMs: 1 } as never)
   }
-  const ui = await monter($, 140)
-  await ui.press({ key: 'parler-au-chef' })
-  const court = await textes(ui)
-  expect(court).toContain('réponse 3')
-  expect(court).not.toContain('FIN3')
-  expect(court).not.toContain('question 2')
-  await ui.press({ key: 'tout-lire' })
-  expect(await textes(ui)).toContain('FIN3')
-  expect(await textes(ui)).toContain('question 1')
-  await ui.press({ key: 'tout-lire' })
-  expect(await textes(ui)).toBe(court)
-  await ui.unmount()
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    await ui.press({ key: 'parler-au-chef' })
+    const fil = (await ui.findAll({ type: 'Svg' })).find(x => x.props.isInteractive)
+    const source = String(fil?.props.source)
+    for (const texte of ['question 1<', 'réponse 1 &lt;b&gt;', 'FIN1<', 'FIN15<']) expect(source).toContain(texte)
+    expect(Number(fil?.props.height)).toBe(HAUTEUR_FIL)
+    expect(await ui.find({ type: 'Button', key: 'tout-lire' })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('règles : découpage du texte et poids du dessin', () => {
+  const long = 'x'.repeat(300)
+  expect(enLignes(long, 200).join('')).toBe(long)
+  expect(enLignes('un deux\n\ntrois', 500)).toEqual(['un deux', '', 'trois'])
+  const messages = Array.from({ length: 40 }, (_, i) => ({ de: 'agent' as const, texte: `n${i} ${'&<\n'.repeat(500)}`, heure: 0 }))
+  const { source } = dessinFil(messages, 250)
+  expect(source.length <= MAX_SVG).toBe(true)
+  // Si tout ne tient pas, ce sont les plus anciens qui tombent.
+  expect(source).toContain('>n39 ')
+  expect(source).not.toContain('>n0 ')
+  expect(dessinFil(messages.slice(0, 1).map(m => ({ ...m, texte: 'court' })), 250).hauteur < 80).toBe(true)
 })
 
 test('le bouton Envoyer envoie le texte tapé, et rien quand le champ est vide', async ($, on) => {

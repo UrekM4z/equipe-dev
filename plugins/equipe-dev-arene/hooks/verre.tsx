@@ -9,7 +9,7 @@ import type { Outils } from './fenetres'
 
 type Images = Record<string, string>
 type Teintes = Record<'fond' | 'creux' | 'ligne' | 'bleu' | 'survol' | 'bord' | 'bordDoux' | 'bordBleu', string>
-export type Verre = Teintes & { images?: Images; Svg?: Elements['desktop']['Svg'] }
+export type Verre = Teintes & { images?: Images; Svg?: Elements['desktop']['Svg']; largeurFil?: number }
 
 const TRANSPARENT: Teintes = {
   fond: 'rgba(20,30,55,.85)', creux: 'rgba(255,255,255,.05)', ligne: 'rgba(255,255,255,.08)', bleu: 'rgba(84,140,230,.45)',
@@ -21,10 +21,10 @@ const PLEIN: Teintes = {
 
 export const bord = (fond: string, couleur: string) => ({ borderStyle: 'round', borderColor: couleur, backgroundColor: fond })
 
-/** Les éléments de la surface, avec le verre. Sans images (terminal), les boutons restent ceux de la surface. */
-export function habiller(base: Omit<Outils, 'v'> & { Svg?: Elements['desktop']['Svg'] }, images: Images | undefined): Outils {
+/** Les éléments de la surface, avec le verre. Sans images (terminal), les boutons restent ceux de la surface. `largeurFil` : la place de la discussion, là où elle peut défiler. */
+export function habiller(base: Omit<Outils, 'v'> & { Svg?: Elements['desktop']['Svg'] }, images: Images | undefined, largeurFil?: number): Outils {
   if (!images) return { ...base, v: PLEIN }
-  const v: Verre = { ...TRANSPARENT, images, ...(base.Svg ? { Svg: base.Svg } : {}) }
+  const v: Verre = { ...TRANSPARENT, images, ...(base.Svg ? { Svg: base.Svg } : {}), ...(largeurFil ? { largeurFil } : {}) }
   const { Box, Text, Button: Natif } = base
   type Props = Parameters<typeof Natif>[0]
   const Button = (props: Props) => {

@@ -458,7 +458,11 @@ export const register: Register = on => {
     const { ouverte: f, annonce } = await read($, ouverte)
     const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), maintenant: await $.clock.now() }
     const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
-    const outils = habiller($.ui.resolve(e), sprites)
+    const largeur = e.props.bodyColumns * PX_COLONNE
+    const compact = estCompact(largeur)
+    // Les marges et les bords des deux cadres prennent environ 48 pixels.
+    const largeurFil = Math.max(200, Math.round((compact ? largeur : Math.min(largeur, 1080) * 0.36) - 48))
+    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
     const gestes: Gestes = {
       ouvrir: (suivante: Fenetre | undefined) => {
         brouillon = ''
@@ -521,8 +525,6 @@ export const register: Register = on => {
 
     const { Box, Text, Svg } = $.ui.resolve(e)
     const { Button } = outils
-    const largeur = e.props.bodyColumns * PX_COLONNE
-    const compact = estCompact(largeur)
     const dessin = [
       <Svg source={decor(sprites?.vallee ?? '')} alt="La vallée du village" />,
       <Box position="absolute" top={0} left={0} right={0}>

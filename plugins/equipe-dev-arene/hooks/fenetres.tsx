@@ -6,6 +6,7 @@ import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePr
 import { CLAIR, DOUX } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
 import type { Sujet } from './discussion'
+import { dessinFil } from './fil'
 import { bord, panneau, portrait } from './verre'
 import type { Verre } from './verre'
 import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
@@ -52,10 +53,6 @@ export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources
 export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
   return f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
 }
-
-/** Une fenêtre ne défile pas seule dans l'app : elle ne montre que la fin de la discussion, raccourcie. */
-const VUS = 2
-const EXTRAIT = 160
 
 function cadre(o: Outils, titre: string, detail: string, g: Gestes, contenu: unknown, role?: Role) {
   const { Box, Text, Button } = o
@@ -119,7 +116,7 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
     // Jamais de repli sur un autre sujet : le message partirait au mauvais endroit.
     return (
       <Box flexDirection="column" gap={0.5}>
-        {(d.fils[cleFil(f.role, f.sujet)] ?? []).slice(-VUS).map(m => bulle(o, m))}
+        {conversation(o, d.fils[cleFil(f.role, f.sujet)] ?? [])}
         <Text color={DOUX}>Cette discussion est terminée.</Text>
         <Button key="autres-sujets" onPress={() => g.ouvrir(fenetreDe(f.role))}>Voir ses tickets</Button>
       </Box>
@@ -136,9 +133,6 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
   const choisir = (id: string) => g.ouvrir({ ...f, sujet: id })
   const actif = sujet.agentId ? d.v.actifs[sujet.agentId] : undefined
   const messages = d.fils[cleFil(f.role, sujet.id)] ?? []
-  const montres = messages.slice(f.tout ? -20 : -VUS)
-  const anciens = messages.length - montres.length
-  const longs = montres.some(m => m.texte.length > EXTRAIT)
   const compte = actif && compter(actif.taches)
   return (
     <Box flexDirection="column" gap={0.5}>
@@ -167,12 +161,7 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
         </Box>
       )}
       {messages.length === 0 && <Text color={DOUX} size="footnote">Aucun message pour l’instant.</Text>}
-      {messages.length > 0 && (f.tout || anciens > 0 || longs) && (
-        <Button key="tout-lire" dimColor onPress={() => g.changer({ ...f, tout: !f.tout })}>
-          {f.tout ? 'Réduire' : anciens > 0 ? `Tout lire (${anciens} de plus)` : 'Tout lire'}
-        </Button>
-      )}
-      {montres.map(m => bulle(o, m, f.tout))}
+      {conversation(o, messages)}
       {f.role !== 'lead' && <Text color={DOUX} size="footnote">{explication(f.role, sujet)}</Text>}
       <Box gap={1} alignItems="center">
         <Box flexGrow={1}>
@@ -192,13 +181,22 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
   )
 }
 
-function bulle({ Box, Text, v }: Outils, m: Message, entier = false) {
+/** Dans l'app, la discussion défile dans la fenêtre. Ailleurs, c'est le panneau entier qui défile. */
+function conversation(o: Outils, messages: readonly Message[]) {
+  const { Svg, largeurFil } = o.v
+  if (!Svg || !largeurFil || messages.length === 0) return messages.slice(-20).map(m => bulle(o, m))
+  const { source, hauteur } = dessinFil(messages, largeurFil)
+  // La largeur demandée dépasse exprès : l'app la ramène à la place disponible.
+  return <Svg isInteractive source={source} alt={`Discussion, ${messages.length} messages`} width={1200} height={hauteur} />
+}
+
+function bulle({ Box, Text, v }: Outils, m: Message) {
   if (m.de === 'info') return <Text color="#fde68a" size="footnote">⚠ {m.texte}</Text>
   const moi = m.de === 'moi'
   return (
     <Box justifyContent={moi ? 'flex-end' : 'flex-start'}>
       <Box flexDirection="column" flexShrink={1} paddingX={1} paddingY={0.5} {...(moi ? bord(v.bleu, v.bordBleu) : bord(v.ligne, v.bordDoux))}>
-        <Text color={CLAIR} size="footnote">{entier ? m.texte : couper(m.texte, EXTRAIT)}</Text>
+        <Text color={CLAIR} size="footnote">{m.texte}</Text>
         <Text color={DOUX} size="caption">{moi ? 'Toi · ' : ''}{heure(m.heure)}</Text>
       </Box>
     </Box>

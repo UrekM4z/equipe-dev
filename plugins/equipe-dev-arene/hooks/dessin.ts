@@ -17,7 +17,7 @@ const PLACES: Record<Role, { x: number; y: number; ex: number; ey: number }> = {
 }
 const VERRE = 'fill="#0c1428" fill-opacity=".74" stroke="#fff" stroke-opacity=".3"'
 
-const xml = (s: string) =>
+export const xml = (s: string) =>
   s
     // Un caractère de contrôle ou un demi-emoji rendrait tout le dessin illisible.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
