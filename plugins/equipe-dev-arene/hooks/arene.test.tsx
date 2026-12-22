@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
-import { COLONNES, MAX_SVG, decor, vie } from './dessin'
+import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
@@ -36,6 +36,7 @@ const chemin = (p: string) => p.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/')
 function monde(on: On, fichiers: Record<string, string> = {}) {
   const agents: { id: string; type: string; description: string; status: string }[] = []
   const ouverts: string[] = []
+  const places: unknown[] = []
   const horloge = mock.clock(on)
   mock.env(on, { USERPROFILE: '/maison' })
   const tous: Record<string, string> = { '/maison/.claude/arene/projets/moi_village/tickets.json': FILE, ...fichiers }
@@ -89,6 +90,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
   on('command.register', () => ({ value: { command: 'arene' } }))
   on('ui.open', (_, e) => {
     ouverts.push(e.id)
+    places.push(e.placement)
     return { value: { isPlaced: true } }
   })
   const toasts: string[] = []
@@ -110,7 +112,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
     return { result: {} }
   })
-  return { agents, ouverts, tous, horloge, envois, garde, toasts }
+  return { agents, ouverts, places, tous, horloge, envois, garde, toasts }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
 const ETAT = '/maison/.claude/arene/projets/moi_village'
@@ -247,7 +249,11 @@ test('règles : clé, tâches, file, dessin', () => {
     expect(svg.length <= MAX_SVG).toBe(true)
     expect(svg).toContain('&lt;b&gt;&amp;&quot; piège')
   }
-  expect(decor('A'.repeat(91000)).length <= MAX_SVG).toBe(true)
+  const pleine = vuePleine(1920, 1000)
+  const tranche = 'A'.repeat(127000)
+  const decors = decor({ vallee: tranche, vallee_1: tranche, vallee_2: tranche, vallee_3: tranche }, pleine)
+  expect(decors.length).toBe(3)
+  expect(decors.every(d => cadrer(d, pleine).length <= MAX_SVG)).toBe(true)
 })
 
 const monter = ($: Moteur, bodyColumns = 60) =>
@@ -266,7 +272,7 @@ test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux la
   await $.session.start(DEMARRAGE)
   for (const colonnes of [60, 140]) {
     const ui = await monter($, colonnes)
-    for (const [i, c] of COLONNES.entries()) for (const z of c.zones) {
+    for (const [i, c] of zonesDe(vuePanneau(1080)).entries()) for (const z of c.zones) {
       await ui.press({ key: `zone-${z.role}-${i}` })
       expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeDefined()
       await ui.press({ key: 'fermer' })
@@ -279,7 +285,7 @@ test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux la
 test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($, on) => {
   monde(on)
   await $.session.start(DEMARRAGE)
-  const zones = COLONNES.flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
+  const zones = zonesDe(vuePanneau(1080)).flatMap((c, i) => c.zones.map(z => ({ role: z.role, key: `zone-${z.role}-${i}` })))
   // Un seul endroit cliquable par personnage.
   expect(zones.map(z => z.role).sort()).toEqual(['backend', 'frontend', 'lead', 'reviewer', 'testeur'])
   for (const colonnes of [60, 140]) {
@@ -835,7 +841,7 @@ test('jeu : points bloquants, profil abîmé et saisons', () => {
 test('jeu : les auras à tous les niveaux et les saisons restent des dessins valides', () => {
   const tous = (n: number) => ({ lead: n, frontend: n, backend: n, testeur: n, reviewer: n })
   expect(auras(tous(0))).toBe('')
-  for (const svg of [...Array.from({ length: 30 }, (_, i) => auras(tous(i + 1))), ...(['printemps', 'ete', 'automne', 'hiver'] as const).map(ambiance), eclat('lead', 5)]) {
+  for (const svg of [...Array.from({ length: 30 }, (_, i) => auras(tous(i + 1))), ...(['printemps', 'ete', 'automne', 'hiver'] as const).map(s => ambiance(s, vuePanneau(1080))), eclat('lead', 5)]) {
     expect(svg.length <= MAX_SVG).toBe(true)
     expect(svg).not.toMatch(/NaN|undefined|Infinity/)
   }
@@ -878,4 +884,35 @@ test('/arene saison, profil et reset', async ($, on) => {
   expect((m.garde.profil as typeof PROFIL_VIDE).agents.lead.xp).toBe(2000)
   await arene('reset oui')
   expect(m.garde.profil).toMatchObject({ nom: 'Maison du bois', saison: 'ete', agents: { lead: { xp: 0 } } })
+})
+
+test('la vue du plein écran a la forme de la fenêtre et garde tout le village', async () => {
+  for (const [largeur, hauteur] of [[1920, 1000], [1366, 700], [2560, 1300], [1200, 1000], [2560, 900]] as const) {
+    const vue = vuePleine(largeur, hauteur)
+    if (vue.h > 660 && vue.l > 1080) expect(Math.abs(vue.l / vue.h - largeur / hauteur) < 0.01).toBe(true)
+    // Des étiquettes de gauche à la grotte, de la forge à l'étiquette du Sorcier.
+    expect(vue.x <= 0 && vue.x + vue.l >= 1080 && vue.y <= 100 && vue.y + vue.h >= 700).toBe(true)
+    const cs = zonesDe(vue)
+    expect(cs.reduce((somme, c) => somme + c.largeur, 0) <= 100).toBe(true)
+    for (const c of cs) expect(c.zones.reduce((somme, z) => somme + z.vide + z.haut, 0) <= 100).toBe(true)
+  }
+})
+
+test('/arene ouvre en plein écran, on peut réduire et agrandir, un agent ne prend pas l’écran', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: '' } as never)
+  expect(m.places).toEqual(['full'])
+  const plein = { ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 230, placement: 'full', scroll: { offset: 0, bodyRows: 48 } } } as const
+  const ui = await $.ui.mount(plein as never) as Ui
+  for (const c of zonesDe(vuePleine(1840, 960)).entries()) for (const z of c[1].zones) {
+    await ui.press({ key: `zone-${z.role}-${c[0]}` })
+    expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
+  }
+  await ui.press({ key: 'reduire' })
+  await ui.unmount()
+  const petit = await monter($, 140)
+  await petit.press({ key: 'agrandir' })
+  await petit.unmount()
+  expect(m.places).toEqual(['full', undefined, 'full'])
 })

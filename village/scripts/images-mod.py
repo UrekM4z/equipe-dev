@@ -1,7 +1,8 @@
 """Prépare les images du mod à partir de la maquette : python images-mod.py <dossier assets du mod>
 
 Le panneau de Claude Code limite chaque dessin SVG à 131 072 caractères, images comprises (en base64).
-Le décor et les personnages sont donc réduits en WebP, dans deux dessins superposés.
+Le décor et les personnages sont donc réduits en WebP, dans plusieurs dessins superposés.
+La vallée vient de blender/rendus/vallee-large.jpg (1386 x 780 unités) : resserrée sur le village pour le panneau, en trois tranches nettes pour le plein écran.
 """
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,8 @@ from pathlib import Path
 from PIL import Image, ImageEnhance, ImageFilter
 
 MAQUETTE = Path(__file__).resolve().parent.parent / "maquette"
+VALLEE = Path(__file__).resolve().parent.parent / "blender" / "rendus" / "vallee-large.jpg"
+MAX_OCTETS = 95000  # au-delà, l'image en base64 dépasse la limite d'un dessin
 CASE = 84  # taille d'un personnage, 8 cases par animation
 
 sortie = Path(sys.argv[1])
@@ -23,15 +26,34 @@ def preparer(source, cible, mode, taille, qualite):
     image.save(sortie / cible, quality=qualite, method=6)
 
 
+def vallee(gauche, droite, largeur):
+    """Une bande verticale de la vallée, de `gauche` à `droite` en unités du décor, réduite à `largeur` pixels."""
+    image = Image.open(VALLEE).convert("RGB")
+    k = image.width / 1386
+    return image.resize((largeur, round(largeur * 780 / (droite - gauche))), Image.LANCZOS, box=(gauche * k, 0, droite * k, image.height))
+
+
+def decor():
+    vallee(153, 1233, 1080).save(sortie / "vallee.webp", quality=62, method=6)
+    for i in range(3):
+        fin = (i + 1) * 462 + (2 if i < 2 else 0)
+        tranche = vallee(i * 462, fin, round((fin - i * 462) * 2400 / 1386))
+        for qualite in range(82, 40, -4):
+            tranche.save(sortie / f"vallee_{i + 1}.webp", quality=qualite, method=6)
+            if (sortie / f"vallee_{i + 1}.webp").stat().st_size <= MAX_OCTETS:
+                break
+
+
 def flouter():
     """Ce qu'on voit à travers une fenêtre en verre : le coin droit de la vallée, flouté. L'app ne sait pas flouter le fond."""
-    image = Image.open(MAQUETTE / "vallee.jpg").convert("RGB").resize((1080, 780), Image.LANCZOS)
+    image = vallee(153, 1233, 1080)
     image = ImageEnhance.Color(image.filter(ImageFilter.GaussianBlur(20))).enhance(1.7)
     image.crop((684, 8, 1072, 780)).resize((97, 193), Image.LANCZOS).save(sortie / "flou.webp", quality=70, method=6)
 
 
 flouter()
-travaux = [("vallee.jpg", "vallee.webp", "RGB", None, 55)]
+decor()
+travaux = []
 for nom in ("chef", "forgeron", "sorcier", "aventurier", "marchand"):
     travaux.append((f"images/{nom}.png", f"{nom}.webp", "RGBA", (CASE, CASE), 75))
     travaux.append((f"images/{nom}_anim.png", f"{nom}_anim.webp", "RGBA", (CASE * 8, CASE), 60))

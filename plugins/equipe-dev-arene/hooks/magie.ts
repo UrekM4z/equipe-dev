@@ -1,7 +1,8 @@
 // Auras selon le niveau (d'après maquette/aura.py), éclat de montée de niveau et ambiance de saison.
 // Chacun a son dessin, qui ne dépend que du niveau ou de la saison : l'activité des agents ne les fait pas repartir.
 import type { Role, Saison } from '../types'
-import { PLACES, cadre, n, xml } from './dessin'
+import { ECHELLE, PLACES, bordure, cadre, n, xml } from './dessin'
+import type { Vue } from './dessin'
 import { ROLES, NOMS_ROLES } from './etat'
 
 /** Une suite de nombres entre 0 et 1, toujours la même pour une graine : le dessin reste identique d'un rendu à l'autre. */
@@ -24,8 +25,7 @@ const STYLE =
 const temps = (duree: number, retard = 0) => `animation-duration:${n(duree)}s;animation-delay:-${n(retard)}s`
 
 function aura(role: Role, niveau: number): string {
-  const { x, y } = PLACES[role]
-  const [cx, cy] = [x - 65, y + 46]
+  const { px: cx, py: cy } = PLACES[role]
   const i = niveau / 30
   const palier = Math.min(5, Math.floor((niveau - 1) / 6) + 1)
   const g = 1 + 1.2 * i
@@ -125,7 +125,8 @@ function aura(role: Role, niveau: number): string {
       colonne('#34d399', 40, 120, 0.3)
     }
   }
-  return `<defs>${defs}</defs>${s}`
+  // Les tailles ci-dessus sont celles de la maquette : on les ramène à l'échelle du personnage, autour de ses pieds.
+  return `<defs>${defs}</defs><g transform="translate(${cx} ${cy}) scale(${ECHELLE}) translate(${-cx} ${-cy})">${s}</g>`
 }
 
 /** Les auras des cinq personnages. Au niveau 0, pas encore d'aura. */
@@ -136,35 +137,35 @@ export function auras(niveaux: Record<Role, number>): string {
 
 /** L'éclat d'une montée de niveau : joué une fois, puis invisible. */
 export function eclat(role: Role, niveau: number): string {
-  const { x, y } = PLACES[role]
-  const [cx, cy] = [x - 65, y + 12]
+  const { px: cx, py } = PLACES[role]
+  const cy = py - 22
   const { couleur } = ROLES[role]
   return cadre(
     '<style>text{font-family:Inter,"Segoe UI",system-ui,sans-serif}@keyframes e{0%{transform:scale(.2);opacity:1}100%{transform:scale(1);opacity:0}}.e{animation:e 1.4s ease-out both;transform-box:fill-box;transform-origin:center}' +
       '@keyframes n{0%{transform:translateY(16px);opacity:0}15%,75%{opacity:1}100%{transform:translateY(-22px);opacity:0}}.n{animation:n 3.2s ease-out both}@media (prefers-reduced-motion:reduce){.e{display:none}.n{animation-timing-function:steps(1)}}</style>' +
-      `<circle class="e" cx="${cx}" cy="${cy}" r="80" fill="none" stroke="#ffe08a" stroke-width="7"/><circle class="e" style="animation-delay:.25s" cx="${cx}" cy="${cy}" r="60" fill="none" stroke="${couleur}" stroke-width="5"/>` +
-      `<text class="n" x="${cx}" y="${cy - 48}" font-size="19" font-weight="800" text-anchor="middle" fill="#ffe08a" stroke="#1a1204" stroke-width="4" paint-order="stroke">${xml(`Niveau ${niveau} !`)}</text>`,
+      `<circle class="e" cx="${cx}" cy="${cy}" r="56" fill="none" stroke="#ffe08a" stroke-width="5"/><circle class="e" style="animation-delay:.25s" cx="${cx}" cy="${cy}" r="42" fill="none" stroke="${couleur}" stroke-width="4"/>` +
+      `<text class="n" x="${cx}" y="${cy - 32}" font-size="19" font-weight="800" text-anchor="middle" fill="#ffe08a" stroke="#1a1204" stroke-width="4" paint-order="stroke">${xml(`Niveau ${niveau} !`)}</text>`,
   )
 }
 
 /** La lumière de la saison et quelques particules. L'hiver est du givre qui scintille : pas de neige, choix de l'utilisateur. */
-export function ambiance(saison: Saison): string {
+export function ambiance(saison: Saison, vue: Vue): string {
   const hasard = suite({ printemps: 11, ete: 22, automne: 33, hiver: 44 }[saison])
   const [teinte, force] = ({ printemps: ['#ffb7d5', 0.07], ete: ['#ffc23d', 0.1], automne: ['#e8641e', 0.15], hiver: ['#5ea9ff', 0.14] } as const)[saison]
-  let s = `<rect width="1080" height="780" rx="16" fill="${teinte}" fill-opacity="${force}"/>`
+  let s = `<rect x="-153" width="1386" height="780" fill="${teinte}" fill-opacity="${force}"/>`
   if (saison === 'hiver' || saison === 'ete') {
     const couleur = saison === 'hiver' ? '#e8f6ff' : '#fff0b0'
-    for (let j = 0; j < 34; j++) {
-      const [x, y, r] = [hasard(20, 1060), saison === 'hiver' ? hasard(200, 760) : hasard(260, 740), hasard(1.6, 3.4)]
+    for (let j = 0; j < 44; j++) {
+      const [x, y, r] = [hasard(-140, 1220), saison === 'hiver' ? hasard(200, 760) : hasard(260, 740), hasard(1.6, 3.4)]
       const forme = saison === 'hiver' ? `<path d="M0 ${n(-r * 2)}L${n(r * 0.45)} 0L0 ${n(r * 2)}L${n(-r * 0.45)} 0ZM${n(-r * 2)} 0L0 ${n(r * 0.45)}L${n(r * 2)} 0L0 ${n(-r * 0.45)}Z" fill="${couleur}"/>` : `<circle r="${n(r)}" fill="${couleur}"/>`
       s += `<g transform="translate(${n(x)} ${n(y)})"><g class="s" style="${temps(hasard(2.4, 5), hasard(0, 5))}">${forme}</g></g>`
     }
   } else {
     const couleurs = saison === 'printemps' ? ['#ffc4dd', '#ff9fc6', '#fff0f6'] : ['#e8641e', '#f2a33a', '#b8431a']
-    for (let j = 0; j < 22; j++) {
+    for (let j = 0; j < 28; j++) {
       const duree = hasard(11, 20)
-      s += `<g transform="translate(${n(hasard(-80, 1060))} -20)"><path class="c" d="M0 -5Q5 0 0 5Q-5 0 0 -5Z" fill="${couleurs[j % 3]}" style="--x:${n(hasard(60, 220))}px;--y:830px;--r:${n(hasard(300, 900))}deg;${temps(duree, hasard(0, duree))}"/></g>`
+      s += `<g transform="translate(${n(hasard(-240, 1200))} -20)"><path class="c" d="M0 -5Q5 0 0 5Q-5 0 0 -5Z" fill="${couleurs[j % 3]}" style="--x:${n(hasard(60, 220))}px;--y:830px;--r:${n(hasard(300, 900))}deg;${temps(duree, hasard(0, duree))}"/></g>`
     }
   }
-  return cadre(`${STYLE}<defs><clipPath id="v"><rect width="1080" height="780" rx="16"/></clipPath></defs><g clip-path="url(#v)">${s}</g>`)
+  return cadre(`${STYLE}<defs><clipPath id="v">${bordure(vue)}</clipPath></defs><g clip-path="url(#v)">${s}</g>`)
 }

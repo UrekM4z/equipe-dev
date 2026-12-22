@@ -1,6 +1,6 @@
 // Rails et wagonnets, d'après maquette/rails.py. Tracés copiés de blender/rendus/vallee.json (routes), en px 1080 × 780.
 import type { Route, Trajet } from '../types'
-import { MAX_SVG, cadre, large, n, xml } from './dessin'
+import { ECHELLE, MAX_SVG, cadre, large, n, xml } from './dessin'
 import { TRONCON, chargement } from './trajets'
 
 type Point = readonly [number, number]
@@ -13,16 +13,18 @@ const ROUTES: Record<Route, readonly Point[]> = {
   'm-d': [[810.0, 475.4], [813.8, 473.4], [818.8, 470.7], [824.8, 467.4], [831.4, 463.6], [838.5, 459.6], [845.6, 455.7], [852.6, 452.1], [859.1, 449.2], [865.4, 446.9], [871.8, 445.1], [878.3, 443.5], [884.8, 441.9], [891.2, 440.4], [897.4, 438.6], [903.3, 436.5], [909.0, 434.0], [914.5, 430.7], [920.1, 426.7], [925.6, 422.3], [930.8, 417.8], [935.7, 413.4], [940.0, 409.4], [943.6, 406.0], [946.4, 403.5]],
 }
 /** Partie visible de chaque voie, sans les bouts cachés par les bâtiments. */
-const VISIBLE: Partial<Record<Route, Point>> = { 'm-d': [0.2, 0.96], 'c-f': [0.2, 0.82], 'f-r': [0.2, 0.8] }
-const K = 1080 / 66
+const VISIBLE: Partial<Record<Route, Point>> = { 'm-d': [0.2, 0.96], 'c-f': [0.16, 0.9], 'f-r': [0.1, 0.84] }
+const K = (1080 / 66) * ECHELLE
 const COS = Math.cos((58 * Math.PI) / 180)
 const CASE = 84
+/** Taille d'un wagonnet sur la carte. */
+const WAGON = Math.round(CASE * ECHELLE)
 const OR = '#ffc83d'
 const ROUGE = '#ff5148'
 /** Ce qui passe devant les rails, puis devant les wagonnets : feuillage de l'arbre, arène, étals. */
-const DEVANT_RAILS = [[391, 535, 52, 50], [581, 450, 76, 58], [812, 452, 64, 46]] as const
-const FEUILLAGE = [391, 528, 45, 44] as const
-const ARENE = [581, 450, 76, 58] as const
+const DEVANT_RAILS = [[388, 556, 33, 32], [580, 456, 50, 38], [815, 460, 42, 30]] as const
+const FEUILLAGE = [388, 552, 30, 29] as const
+const ARENE = [580, 456, 50, 38] as const
 
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 function auPoint(p: readonly Point[], part: number): Point {
@@ -36,7 +38,7 @@ function auPoint(p: readonly Point[], part: number): Point {
   return p[p.length - 1] ?? [0, 0]
 }
 function voie(route: Route): Point[] {
-  const [a, b] = VISIBLE[route] ?? [0.17, 0.83]
+  const [a, b] = VISIBLE[route] ?? [0.15, 0.86]
   return Array.from({ length: 41 }, (_, i) => auPoint(ROUTES[route], a + ((b - a) * i) / 40))
 }
 const adoucir = (x: number) => x * x * (3 - 2 * x) * 0.5 + x * 0.5
@@ -51,14 +53,14 @@ function rails(p: readonly Point[], couleur: string, plus = ''): string {
         const du = b[0] - a[0]
         const dv = -(b[1] - a[1]) / COS
         const norme = Math.hypot(du, dv) || 1
-        return `${n(x - (dv / norme) * cote * K)},${n(y - (du / norme) * cote * K * COS - 5)}`
+        return `${n(x - (dv / norme) * cote * K)},${n(y - (du / norme) * cote * K * COS - 3.6)}`
       })
-      return `<path d="M${points.join(' L')}" fill="none" stroke="${couleur}" stroke-width="2.6" stroke-linecap="round" ${plus}/>`
+      return `<path d="M${points.join(' L')}" fill="none" stroke="${couleur}" stroke-width="2" stroke-linecap="round" ${plus}/>`
     })
     .join('')
 }
 const masque = (id: string, trous: readonly (readonly number[])[]) =>
-  `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="780"><rect width="1080" height="780" fill="#fff"/>` +
+  `<mask id="${id}" maskUnits="userSpaceOnUse" x="-153" y="0" width="1386" height="780"><rect x="-153" width="1386" height="780" fill="#fff"/>` +
   trous.map(([x, y, rx, ry]) => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="#000"/>`).join('') + '</mask>'
 
 /** Les lignes sur les rails : pleines là où un ticket est passé, en pointillés là où il doit encore passer. Rien à montrer : pas de dessin. */
@@ -66,7 +68,7 @@ export const dorure = (faites: readonly Route[], restantes: readonly Route[] = [
   faites.length + restantes.length
     ? cadre(
         `<defs>${masque('r', DEVANT_RAILS)}</defs><g mask="url(#r)">` +
-          restantes.map(r => rails(voie(r), OR, 'stroke-dasharray="3 8" stroke-opacity=".85"')).join('') +
+          restantes.map(r => rails(voie(r), OR, 'stroke-dasharray="3 7" stroke-opacity=".85"')).join('') +
           faites.map(r => rails(voie(r), OR)).join('') + '</g>',
       )
     : ''
@@ -117,10 +119,10 @@ export function wagonnet(t: Trajet, images: Record<string, string>, suivi: boole
       `@keyframes o{0%{opacity:0}${n(8 / total)}%{opacity:1}${n(100 - 8 / total)}%{opacity:1}100%{opacity:0}}.o{animation-name:o}${regles}` +
       `@media (prefers-reduced-motion:reduce){.a{animation:none}.o{display:none}}</style>` +
       `<defs>${masque('r', DEVANT_RAILS)}${masque('w', passeArene ? [FEUILLAGE, ARENE] : [FEUILLAGE])}</defs><g mask="url(#r)">${traces}</g>` +
-      `<g class="a o"><g mask="url(#w)"><g class="a m"><svg x="${-CASE / 2}" y="${n(-CASE * 0.723 - 4)}" width="${CASE}" height="${CASE}" viewBox="0 0 ${CASE} ${CASE}">` +
+      `<g class="a o"><g mask="url(#w)"><g class="a m"><svg x="${-WAGON / 2}" y="${n(-WAGON * 0.723 - 3)}" width="${WAGON}" height="${WAGON}" viewBox="0 0 ${CASE} ${CASE}">` +
       `<image class="a d" href="data:image/webp;base64,${image}" width="${CASE * 16}" height="${CASE}"/></svg></g></g>` +
-      `<g class="a m"><rect x="${n(-w / 2)}" y="${n(-66 - 18 * k)}" width="${n(w)}" height="${n(18 * k)}" rx="${n(9 * k)}" fill="${pastille[0]}" fill-opacity=".86" stroke="${pastille[1]}" stroke-opacity="${retour || suivi ? 1 : 0.3}"/>` +
-      `<text x="0" y="${n(-66 - 5 * k)}" font-size="${n(11 * k)}" font-weight="700" text-anchor="middle" fill="${pastille[2]}">${xml(cle)}</text></g></g>`,
+      `<g class="a m"><rect x="${n(-w / 2)}" y="${n(-44 - 18 * k)}" width="${n(w)}" height="${n(18 * k)}" rx="${n(9 * k)}" fill="${pastille[0]}" fill-opacity=".86" stroke="${pastille[1]}" stroke-opacity="${retour || suivi ? 1 : 0.3}"/>` +
+      `<text x="0" y="${n(-44 - 5 * k)}" font-size="${n(11 * k)}" font-weight="700" text-anchor="middle" fill="${pastille[2]}">${xml(cle)}</text></g></g>`,
   )
   return svg.length <= MAX_SVG ? svg : ''
 }

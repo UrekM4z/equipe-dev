@@ -9,7 +9,8 @@ Un wagonnet part à chaque passage d'étape ; un renvoi revient en rouge.
 Chaque mission rapporte de l'XP : niveaux, titres, badges et auras. Le décor suit la saison.
 Pas encore de dragon ni de chroniques.
 
-- Ouvrir le panneau : `/arene`. Il s'ouvre aussi tout seul au premier agent de l'équipe lancé.
+- Ouvrir le village : `/arene`, en plein écran. Échap ou « Réduire » le ramène à côté de la discussion, « Plein écran » l'agrandit de nouveau. Il s'ouvre aussi tout seul, sans prendre l'écran, au premier agent de l'équipe lancé.
+- Le décor du mod vient de `blender/rendus/vallee-large.jpg` (Blender 5.3) : `python chemins.py rails <sortie> 2400 24` depuis `blender/scripts`, puis `scripts/images-mod.py`. `ECH` (0,66) règle la taille des bâtiments face à la montagne ; la changer oblige à reprendre `ECHELLE` et `PLACES` dans `hooks/dessin.ts`. La maquette garde l'ancien décor.
 - Parler au Chef écrit dans la conversation principale. Parler à un agent au travail lui parle en direct ; sinon, le message passe par `/equipe-dev:parler`.
 - Jira et GitHub sont lus à l'ouverture d'une page si les données ont plus de 2 minutes, ou avec ⟳. Le village n'y écrit jamais. Le jeton Jira de `secrets.json` ne part que vers `https://<espace>.atlassian.net`.
 - Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.

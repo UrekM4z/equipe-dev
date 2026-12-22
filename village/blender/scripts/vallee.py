@@ -1,14 +1,18 @@
 # Village au creux d'une montagne ronde : un seul décor (prairie, chemins, cirque de montagnes) avec les 5 bâtiments posés dessus.
 # Usage : python vallee.py <dossier_sortie> [largeur] [echantillons]
-# Sorties : vallee.png (fond du village) et vallee.json (positions écran des bâtiments, chemins et effets, en px pour 1080x780).
+# Sorties : vallee.png (fond du village) et vallee.json (positions écran des bâtiments, chemins et effets, en px).
+# L'image fait 1386 x 780 (16:9). Les positions gardent l'origine de l'ancien cadre 1080 x 780, qui en est le centre : x va de -153 à 1233.
 import bpy, math, random, sys, os, json
 from mathutils import Vector, noise
 from bpy_extras.object_utils import world_to_camera_view
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, ICI)
 import lib
 OUT = sys.argv[1]; RES = int(sys.argv[2]) if len(sys.argv) > 2 else 1620; SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 32
-W, H = 1080, 780                      # taille de la scène dans le village (px)
-ORTHO = 66.0                          # largeur vue (unités) -> 1080/66 ≈ 16.4 px par unité
+W, H = 1386, 780                      # taille de la scène dans le village (px)
+DX = 153                              # colonnes ajoutées à gauche du cadre 1080
+ORTHO = 66.0 * W / 1080               # largeur vue (unités) -> 1080/66 ≈ 16.4 px par unité
+ECH = float(os.environ.get('ECH', .66))      # échelle des bâtiments, des rails et de la grotte face à la montagne
+SAPINS = float(os.environ.get('SAPINS', .72))   # échelle des sapins
 CIBLE = (0.0, 6.0)                    # (u, v) visé par la caméra
 
 random.seed(7)
@@ -43,7 +47,9 @@ def hauteur(u, v):
     pente = sstep(R - 1, R + 3, r)
     h += pente * (1.0 * noise.noise(Vector((u * .16, v * .16, 5.0))) + .45 * noise.noise(Vector((u * .45, v * .45, 9.0))) + .2 * noise.noise(Vector((u * 1.1, v * 1.1, 3.0))))
     h += pente * fond * 2.4 * (ride(u, v, 6.0, .2) ** 3 - .3) + pente * .8 * (ride(u, v, 2.0, .55) ** 2 - .4)            # ravines et arêtes sur la face de la montagne
-    h -= (h + 25) * sstep(R + 5, R + 10, r) * fond                         # derrière la crête : le ciel
+    cote = sstep(RAYON + 1, RAYON + 8, abs(du))                             # sur les côtés : une chaîne lointaine ferme l'horizon
+    h += cote * (4.5 + 6.5 * ride(u, v, 3.3, .11) ** 2) * math.exp(-((dv - 13) / 8) ** 2)
+    h -= (h + 25) * sstep(R + 5, R + 10, r) * max(fond * (1 - cote), sstep(19, 27, dv))   # derrière la crête : le ciel
     h += .08 * noise.noise(Vector((u * .25, v * .25, 2.0)))
     cl = sstep(4.5, 9.0, math.hypot(u - PORTE[0] - FACE[0] * 3.5, v - PORTE[1] - FACE[1] * 3.5))   # clairière devant la grotte
     return h * cl + min(h, .05) * (1 - cl)
@@ -157,14 +163,14 @@ def poser(nom, u, v):
     for o in list(vide.children):                                          # pas de neige
         mats = [m.material.name for m in o.material_slots if m.material]
         if mats and all(n.startswith('snow') for n in mats): bpy.data.objects.remove(o)
-    vide.location = monde(u, v, hauteur(u, v) - .14)
+    vide.location = monde(u, v, hauteur(u, v) - .14 * ECH); vide.scale = (ECH,) * 3
     return vide
 for k, (u, v) in BAT.items(): poser(k, u, v)
 
 # --- Grotte « Livré » : entrée au bout du chemin, la masse rocheuse rentre dans le flanc de la montagne ---
 import grotte2
 GROTTE_ROT = math.radians(float(os.environ.get('GROTTE_ROT', 12)))   # 45° = entrée face caméra ; moins = tournée vers la gauche
-GROTTE_ECH = float(os.environ.get('GROTTE_ECH', 1.0))
+GROTTE_ECH = float(os.environ.get('GROTTE_ECH', .8))
 etat = random.getstate()
 objs_g = grotte2.construire(sol=False, sapins=False)
 random.setstate(etat)
@@ -206,15 +212,15 @@ def sapin(u, v, s):
     o = MODELE.copy(); bpy.context.collection.objects.link(o)
     o.location = monde(u, v, hauteur(u, v)); o.scale = (s, s, s * random.uniform(.95, 1.25)); o.rotation_euler[2] = random.uniform(0, 6.3)
 n = 0; essais = 0
-while n < 900 and essais < 90000:      # forêts serrées sur le bas des pentes, le fond du village reste dégagé
+while n < 1900 and essais < 200000:      # forêts serrées sur le bas des pentes, le fond du village reste dégagé
     essais += 1
-    u = random.uniform(-46, 46); v = random.uniform(-42, 40)
+    u = random.uniform(-54, 54); v = random.uniform(-42, 40)
     h = hauteur(u, v); du, dv = u - CENTRE[0], v - CENTRE[1]; r = math.hypot(du, dv)
-    if h > 5.0 or h < -1 or pres_bat(u, v, 7.5) or pres_chemin(u, v, 2.4): continue
+    if h > 5.0 or h < -1 or pres_bat(u, v, 5.4) or pres_chemin(u, v, 1.9): continue
     if r < RAYON - 1.5:
         if random.random() < .985: continue
     elif dv < -8 and random.random() < .45: continue                    # devant : un peu moins dense pour garder la lisibilité
-    sapin(u, v, random.uniform(1.0, 1.6)); n += 1
+    sapin(u, v, random.uniform(1.0, 1.6) * SAPINS); n += 1
 print("sapins", n, essais)
 lib.mat('lanterne', '#ffcf6b', emit='#ffb347', strength=8)
 for k in ('c-f', 'c-a', 'f-r', 'a-r', 'r-m', 'm-d'):
@@ -239,7 +245,7 @@ def nuage(u, v, z, taille, nb=5):
 for th in (.6, 1.0, 1.55, 2.2, 2.65):    # brume au pied des pics, au-dessus des forêts
     rr = RAYON + 3.2; u = CENTRE[0] + rr * math.cos(th); v = CENTRE[1] + rr * math.sin(th)
     nuage(u, v, hauteur(u, v) + .2, 1.7, 4)
-for (th, rr, z, t) in ((.15, RAYON + 16, 9.0, 2.4), (3.0, RAYON + 15, 10.0, 2.2), (1.55, RAYON + 22, 16.0, 2.0)):  # nuages derrière les sommets
+for (th, rr, z, t) in ((1.55, RAYON + 22, 16.0, 2.0),):  # nuages derrière les sommets
     nuage(CENTRE[0] + rr * math.cos(th), CENTRE[1] + rr * math.sin(th), z, t, 6)
 
 # --- Caméra, lumière, ciel ---
@@ -270,9 +276,9 @@ sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium H
 # --- Positions écran pour le village (px dans 1080x780) ---
 bpy.context.view_layer.update()
 def ecran(p):
-    c = world_to_camera_view(sc, cam, p); return [round(c.x * W, 1), round((1 - c.y) * H, 1)]
+    c = world_to_camera_view(sc, cam, p); return [round(c.x * W - DX, 1), round((1 - c.y) * H, 1)]
 def local(nom, x, y, z):
-    u, v = BAT[nom]; return ecran(monde(u, v, hauteur(u, v) - .14) + Vector((x, y, z)))
+    u, v = BAT[nom]; return ecran(monde(u, v, hauteur(u, v) - .14 * ECH) + Vector((x, y, z)) * ECH)
 def courbe(nom):
     return [ecran(monde(u, v, hauteur(u, v) + .1)) for (u, v) in POINTS[nom][::2]] + [ecran(monde(*POINTS[nom][-1], hauteur(*POINTS[nom][-1]) + .1))]
 random.seed(4)
@@ -301,13 +307,13 @@ if os.environ.get('SANS_OMBRES') != '1':
             for v in me.vertices:
                 x, y = ecran(e.matrix_world @ v.co); x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
             e.to_mesh_clear()
-    x0 = max(0, math.floor(x0 - 6)); y0 = max(0, math.floor(y0 - 6)); x1 = min(W, math.ceil(x1 + 6)); y1 = min(H, math.ceil(y1 + 6))
+    x0 += DX; x1 += DX; x0 = max(0, math.floor(x0 - 6)); y0 = max(0, math.floor(y0 - 6)); x1 = min(W, math.ceil(x1 + 6)); y1 = min(H, math.ceil(y1 + 6))
     sc.render.use_border = True; sc.render.use_crop_to_border = True
     sc.render.border_min_x = x0 / W; sc.render.border_max_x = x1 / W; sc.render.border_min_y = 1 - y1 / H; sc.render.border_max_y = 1 - y0 / H
     os.makedirs(os.path.join(OUT, 'ombres'), exist_ok=True)
     for f in range(1, grotte2.NB + 1):
         sc.frame_set(f); sc.render.filepath = os.path.join(OUT, 'ombres', f'ombre_{f:02d}.png'); bpy.ops.render.render(write_still=True)
-    data['grotte'] = {'bouche': ecran(monde(*PORTE, hauteur(*PORTE))), 'calque': [x0, y0, x1 - x0, y1 - y0], 'images': grotte2.NB,
+    data['grotte'] = {'bouche': ecran(monde(*PORTE, hauteur(*PORTE))), 'calque': [x0 - DX, y0, x1 - x0, y1 - y0], 'images': grotte2.NB,
                       'fichier': 'grotte_ombres.png (bande horizontale, une image par case)'}
     json.dump(data, open(os.path.join(OUT, 'vallee.json'), 'w'), indent=1)
     import subprocess

@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Sources, Village } from '../types'
-import { COLONNES, decor, estCompact, grossir, resume, vie, zone } from './dessin'
+import { CLAIR } from './couleurs'
+import { TRANCHES, cadrer, colonnes, decor, estCompact, grossir, resume, vie, vuePanneau, vuePleine, zone } from './dessin'
 import {
   GENERAL, PROJET_VIDE, aGarder, ajouterMessage, cleFil, envoiDe, lireContexte, lireJournal, lirePassages, lireVeille, noterPassages,
 } from './discussion'
@@ -19,13 +20,14 @@ import { ambiance, auras, eclat } from './magie'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
-import { habiller } from './verre'
+import { habiller, panneau } from './verre'
 import { dorure, wagonnet } from './voies'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
-// Largeur d'une colonne du panneau, en pixels, hors terminal : sert seulement à choisir la taille du texte.
+// Taille d'une case du panneau, en pixels, hors terminal : sert à choisir la taille du texte et la forme de la carte.
 const PX_COLONNE = 8
+const PX_LIGNE = 20
 const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-1' })
 const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { shape: 'fils-1' })
 const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
@@ -36,7 +38,7 @@ const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROF
 const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
-const IMAGES = [...WAGONS, 'flou', 'vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const IMAGES = [...WAGONS, 'flou', 'vallee', ...TRANCHES, ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
 const chargerImages = ($: EngineInterface) =>
   (images ??= Promise.all(
@@ -456,7 +458,7 @@ export const register: Register = on => {
       await update($, monte, () => ({}))
       text = 'XP, niveaux et badges remis à zéro.'
     }
-    await $.ui.open({ id: PANNEAU, title: TITRE })
+    await $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' })
     return { text }
   })
 
@@ -467,7 +469,8 @@ export const register: Register = on => {
     if (role && id) {
       await sansGener($, async () => {
         await arriver($, id, role, e.description, e.prompt)
-        void $.ui.open({ id: PANNEAU, title: TITRE }).catch(() => undefined)
+        // Demandé par un agent, « full » ne prend jamais l'écran : il garde seulement le plein écran déjà ouvert.
+        void $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }).catch(() => undefined)
       })
     }
     return lance
@@ -565,8 +568,12 @@ export const register: Register = on => {
     const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
+    const plein = e.props.placement === 'full' && !compact
+    const vue = plein ? vuePleine(largeur, e.props.scroll.bodyRows * PX_LIGNE) : vuePanneau(largeur)
+    // Une fenêtre garde sa taille quand la carte grandit.
+    const part = (max: number, px: number) => Math.min(max, Math.round((px / largeur) * 100))
     // Les marges et les bords des deux cadres prennent environ 48 pixels.
-    const largeurFil = Math.max(200, Math.round((compact ? largeur : Math.min(largeur, 1080) * 0.36) - 48))
+    const largeurFil = Math.max(200, Math.round((compact ? largeur : (largeur * part(36, 420)) / 100) - 48))
     const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
     const gestes: Gestes = {
       ouvrir: async (suivante: Fenetre | undefined) => {
@@ -646,7 +653,7 @@ export const register: Register = on => {
     const montee = t.demo === undefined ? reelle : { role: 'backend' as const, niveau: niveauDe(p.agents.backend.xp), quand: t.demo + 11 * TRONCON }
     const depuis = donnees.maintenant - (montee.quand ?? 0)
     const calques = [
-      { source: ambiance(saison), alt: SAISON[saison].nom },
+      { source: ambiance(saison, vue), alt: SAISON[saison].nom },
       { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
       ...t.enCours.slice(0, 6).map(x => ({
         source: wagonnet(x, sprites ?? {}, x.cle === suivi || x.cle === DEMO, grossir(largeur)),
@@ -654,14 +661,15 @@ export const register: Register = on => {
       })),
       { source: auras(Object.fromEntries(Object.entries(p.agents).map(([role, a]) => [role, niveauDe(a.xp)])) as Record<Role, number>), alt: 'Auras' },
     ].filter(c => c.source !== '')
+    const [fond = '', ...tranches] = decor(sprites ?? {}, vue)
     const dessin = [
-      <Svg source={decor(sprites?.vallee ?? '')} alt="La vallée du village" />,
-      ...calques.map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={c.source} alt={c.alt} /></Box>),
+      <Svg source={cadrer(fond, vue)} alt="La vallée du village" />,
+      ...[...tranches.map(source => ({ source, alt: ' ' })), ...calques].map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(c.source, vue)} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={vie(v, sprites ?? {}, largeur, p)} alt={resume(v)} />
+        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p), vue)} alt={resume(v)} />
       </Box>,
       montee.role && montee.niveau !== undefined && depuis >= 0 && depuis < 5000 && (
-        <Box position="absolute" top={0} left={0} right={0}><Svg source={eclat(montee.role, montee.niveau)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
+        <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(eclat(montee.role, montee.niveau), vue)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
       ),
     ]
     if (e.props.placement === 'widget') return <Box position="relative">{dessin}</Box>
@@ -671,13 +679,13 @@ export const register: Register = on => {
       <Box position="relative" alignSelf="flex-start">
         {dessin}
         <Box position="absolute" top={0} left={0} right={0} bottom={0} gap={0}>
-          {COLONNES.map((c, i) => (
+          {colonnes(vue).map((c, i) => (
             <Box flexDirection="column" flexShrink={0} width={`${c.largeur}%`} height="100%" gap={0}>
               {c.zones.flatMap(z => [
                 <Box flexShrink={0} height={`${z.vide}%`} />,
                 <Button key={`zone-${z.role}-${i}`} plain label={`Ouvrir ${ROLES[z.role].nom}`} onPress={() => gestes.ouvrir(fenetreDe(z.role))}>
                   <Box key={`survol-${z.role}-${i}`} hover={{ backgroundColor: '#8fc2ff33' }}>
-                    <Svg source={zone(c.largeur, z.haut)} alt={ROLES[z.role].nom} />
+                    <Svg source={zone(c.largeur, z.haut, vue)} alt={ROLES[z.role].nom} />
                   </Box>
                 </Button>,
               ])}
@@ -685,15 +693,39 @@ export const register: Register = on => {
           ))}
         </Box>
         {!compact && !f && (
-          <Box position="absolute" top={0.5} right={1} width="34%">{listeTickets(outils, v, t, gestes, 7)}</Box>
+          <Box position="absolute" top={0.5} right={1} width={`${part(34, 380)}%`}>{listeTickets(outils, v, t, gestes, 7)}</Box>
         )}
         {!compact && f && (
           // En haut à droite, là où il n'y a pas de bâtiment : toute la carte reste cliquable.
-          <Box position="absolute" top={0.5} right={1} width="36%">{fenetre(outils, f, donnees, gestes)}</Box>
+          <Box position="absolute" top={0.5} right={1} width={`${part(36, 420)}%`}>{fenetre(outils, f, donnees, gestes)}</Box>
         )}
       </Box>
     )
 
+    const parler = <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+    if (plein) {
+      return (
+        // Toute la fenêtre, rien à faire défiler : si la carte dépasse d'un rien, c'est la forêt du bas qui est rognée.
+        <Box position="relative" height={e.props.scroll.bodyRows} width="100%" overflow="hidden" alignItems="flex-start">
+          {carte}
+          <Box position="absolute" top={0.5} left={1} flexDirection="column" gap={0.5} width={`${part(44, 470)}%`}>
+            {panneau(outils, (
+              <Box flexDirection="column" gap={0.5}>
+                <Box flexDirection="column">
+                  <Text color={SAISON[saison].accent} size="footnote" weight="semibold">{enseigne}</Text>
+                  <Text color={CLAIR} size="footnote">{bilan}</Text>
+                </Box>
+                <Box gap={1}>
+                  {parler}
+                  <Button key="reduire" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE }).then(() => undefined)}>Réduire</Button>
+                </Box>
+                {bandeau}
+              </Box>
+            ))}
+          </Box>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" gap={1}>
         <Box justifyContent="space-between" gap={1}>
@@ -701,7 +733,10 @@ export const register: Register = on => {
             <Text color={SAISON[saison].accent} size="footnote" weight="semibold">{enseigne}</Text>
             <Text dimColor size="footnote">{bilan}</Text>
           </Box>
-          <Button key="parler-au-chef" onPress={() => gestes.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+          <Box gap={1} flexShrink={0}>
+            {parler}
+            <Button key="agrandir" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }).then(() => undefined)}>Plein écran</Button>
+          </Box>
         </Box>
         {bandeau}
         {carte}
