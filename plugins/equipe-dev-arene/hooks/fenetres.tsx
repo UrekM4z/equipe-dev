@@ -28,6 +28,8 @@ export type Gestes = {
   relire: () => Promise<unknown>
   /** Dore le chemin de ce ticket ; sans clé, revient au choix automatique. */
   suivre: (cle: string | undefined) => Promise<unknown>
+  /** Lance l'exemple : deux tickets fictifs traversent le village. */
+  exemple: () => Promise<unknown>
 }
 
 const PASTILLE: Record<Sujet['statut'], string> = { general: '💬', encours: '🔵', avenir: '🟡', termine: '🟢' }
@@ -320,7 +322,10 @@ export function listeTickets(o: Outils, v: Village, trafic: Trafic, g: Gestes, m
       <Text color={CLAIR} weight="semibold">Tickets en cours</Text>
       {lignes.length === 0 && <Text color={DOUX}>Aucun ticket en cours. Parle au Chef pour lancer une quête.</Text>}
       {lignes.length === 0 && (
-        <Button key="calme-chef" onPress={() => g.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+        <Box gap={1} flexWrap="wrap">
+          <Button key="exemple" variant="primary" onPress={() => g.exemple()}>▶ Voir un exemple</Button>
+          <Button key="calme-chef" onPress={() => g.ouvrir(fenetreDe('lead', GENERAL))}>💬 Parler au Chef</Button>
+        </Box>
       )}
       {lignes.slice(0, max).map(l => (
         <Button key={`ticket-${l.id}`} plain label={`${l.cle} ${l.titre}`} onPress={() => g.ouvrir(l.agentId ? fenetreDe(l.role, l.agentId) : { type: 'ticket', cle: l.id })}>

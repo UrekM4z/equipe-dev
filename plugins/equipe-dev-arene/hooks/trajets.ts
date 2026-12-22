@@ -6,6 +6,7 @@ export const TRAFIC_VIDE: Trafic = { parcours: {}, attente: [], enCours: [] }
 export const TRONCON = 4000
 /** Le wagonnet principal de la démonstration, doré comme un ticket suivi. */
 export const DEMO = 'DEMO-1'
+const DEMO_2 = 'DEMO-2'
 
 const METIER: Partial<Record<Role, Metier>> = { backend: 'back', frontend: 'front' }
 // Étapes : 0 château, 1 arbre ou forge, 2 arène, 3 marché, 4 livré. CHEMIN[i] relie l'étape i à la suivante.
@@ -91,6 +92,7 @@ export function avancer(avant: Trafic, v: Village, passages: Passages, maintenan
     attente: tous.filter(t => t.debut > maintenant),
     ...(avant.suivi && parcours[avant.suivi] ? { suivi: avant.suivi } : {}),
     ...(dernier && parcours[dernier] ? { dernier } : {}),
+    ...(avant.demo !== undefined && tous.some(t => estDemo(t.cle)) ? { demo: avant.demo } : {}),
   }
   return JSON.stringify(suivant) === JSON.stringify(avant) ? avant : suivant
 }
@@ -141,17 +143,49 @@ export function etapes(t: Trafic, cle: string): string {
   ].join(' → ')
 }
 
-/** Un voyage complet de deux wagonnets fictifs, avec un renvoi. Ne touche à aucun ticket. */
-export function demonstration(maintenant: number): Trajet[] {
+/** Un voyage complet de deux tickets fictifs, avec des arrêts chez les agents et un renvoi. */
+export function demonstration(depart: number): Trajet[] {
   const scene = (cle: string, metier: Metier, t: number, de: number, a: number): Trajet => {
     const legs = troncons(metier, de, a)
-    const debut = maintenant + t * TRONCON
+    const debut = depart + t * TRONCON
     return { id: `${cle}-${debut}`, cle, metier, legs, debut, fin: debut + legs.length * TRONCON }
   }
   return [
-    scene(DEMO, 'back', 0, 0, 1), scene('DEMO-2', 'front', 0.5, 0, 1),
-    scene(DEMO, 'back', 1.5, 1, 2), scene('DEMO-2', 'front', 2.5, 1, 3),
-    scene(DEMO, 'back', 3, 2, 3), scene(DEMO, 'back', 4.5, 3, 1), scene('DEMO-2', 'front', 5, 3, 4),
-    scene(DEMO, 'back', 7, 1, 4),
+    scene(DEMO, 'back', 0, 0, 1), scene(DEMO, 'back', 2.5, 1, 2), scene(DEMO, 'back', 5, 2, 3),
+    scene(DEMO, 'back', 7.5, 3, 1), scene(DEMO, 'back', 11, 1, 4),
+    scene(DEMO_2, 'front', 0.5, 0, 1), scene(DEMO_2, 'front', 3, 1, 2), scene(DEMO_2, 'front', 6, 2, 3), scene(DEMO_2, 'front', 8.5, 3, 4),
   ]
+}
+
+const TITRES: Record<string, string> = { [DEMO]: 'Connexion par e-mail', [DEMO_2]: 'Bouton export' }
+const SCENES: Record<Exclude<Role, 'lead'>, { action: string; taches: string[] }> = {
+  backend: { action: 'enchante session.py', taches: ['Écrire la route', 'Gérer le jeton expiré', 'Tests du modèle'] },
+  frontend: { action: 'forge BoutonExport.vue', taches: ['Bouton et icône', 'Appel de l’API', 'États de chargement'] },
+  testeur: { action: 'affronte pytest', taches: ['Cas nominal', 'Cas limites', 'Suite complète'] },
+  reviewer: { action: 'note auth.py', taches: ['Lire le diff', 'Sécurité', 'Rapport'] },
+}
+export const estDemo = (cle: string) => cle in TITRES
+
+/** Pendant l'exemple, le village avec ses tickets et ses agents fictifs en plus. Sert au dessin seulement, jamais aux envois. */
+export function avecDemo(v: Village, t: Trafic, maintenant: number): { v: Village; t: Trafic } {
+  if (t.demo === undefined) return { v, t }
+  const actifs = { ...v.actifs }
+  const tickets = [...v.tickets]
+  const parcours = { ...t.parcours }
+  for (const [cle, titre] of Object.entries(TITRES)) {
+    const partis = demonstration(t.demo).filter(x => x.cle === cle && x.debut <= maintenant)
+    const dernier = partis[partis.length - 1]
+    if (!dernier) continue
+    const leg = dernier.legs[dernier.legs.length - 1]
+    const etape = leg ? CHEMIN[dernier.metier].indexOf(leg.route) + (leg.retour ? 0 : 1) : 0
+    const arrive = dernier.fin <= maintenant
+    parcours[cle] = { pos: { [dernier.metier]: etape }, renvois: partis.filter(x => x.legs[0]?.retour).length }
+    tickets.push({ cle, titre, etat: arrive && etape === LIVRE ? 'livre' : 'encours', ordre: 1e6 })
+    const role = etape === 1 ? (dernier.metier === 'back' ? 'backend' : 'frontend') : etape === 2 ? 'testeur' : 'reviewer'
+    if (!arrive || etape === LIVRE) continue
+    const { action, taches } = SCENES[role]
+    const liste = taches.map((libelle, i) => ({ id: String(i), libelle, etat: i === 0 ? 'faite' as const : i === 1 ? 'encours' as const : 'afaire' as const }))
+    actifs[`${cle}-${role}`] = { id: `${cle}-${role}`, role, mission: titre, cle, action, taches: liste }
+  }
+  return { v: { ...v, actifs, tickets }, t: { ...t, parcours, suivi: DEMO } }
 }

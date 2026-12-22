@@ -2,7 +2,7 @@
 
 Un village fantasy qui montre en direct ce que font les agents : chacun a son bâtiment, et les tickets voyagent d'une étape à l'autre.
 
-**État : carte cliquable et actions et trajets (lots 1 à 3).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
+**État : carte cliquable, actions et trajets (lots 1 à 3).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
 Un clic sur un bâtiment ou un ticket ouvre sa fenêtre : discussion avec le Chef ou un agent, état de la veille, contexte du projet.
 On peut y choisir des tickets (Jira ou issues GitHub) et des PR, puis lancer une quête, une relecture ou un test. Chaque envoi montre la commande et attend une confirmation.
 Un wagonnet part à chaque passage d'étape ; un renvoi revient en rouge.
@@ -14,7 +14,7 @@ Pas encore d'XP, de niveaux, de saisons ni de dragon.
 - Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.
 - Un ticket bouge quand un agent arrive dessus (Sorcier, Forgeron, Aventurier, Marchand) ou quand il est livré. Un développeur rappelé après les tests ou la relecture = un renvoi.
 - Le ticket suivi a ses rails dorés : bouton « Suivre » de sa fiche ou `/arene suivre <clé>` ; sinon, le dernier qui a bougé.
-- `/arene demo` montre un voyage fictif de 40 secondes, sans toucher aux vrais tickets.
+- Sans ticket en cours, le bouton « Voir un exemple » (ou `/arene demo`) joue une minute de travail fictif, sans toucher aux vrais tickets.
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.
 - Les tickets viennent de la file `equipe-ticket` du projet ouvert.

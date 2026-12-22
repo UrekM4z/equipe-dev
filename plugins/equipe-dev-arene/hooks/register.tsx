@@ -15,7 +15,7 @@ import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
-import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, voiesDorees, DEMO } from './trajets'
+import { TRAFIC_VIDE, avancer, demonstration, enRoute, renvoyes, suiviDe, voiesDorees, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller } from './verre'
 import { dorure, wagonnet } from './voies'
 
@@ -112,6 +112,12 @@ async function relever($: EngineInterface) {
     await sansGener($, () => circuler($))
     releveEnCours = false
   }
+}
+
+async function jouerExemple($: EngineInterface) {
+  const depart = await $.clock.now()
+  await update($, trafic, t => (t.demo !== undefined ? t : { ...t, demo: depart, attente: [...t.attente, ...demonstration(depart)] }))
+  await circuler($)
 }
 
 /** Fait partir et arriver les wagonnets. */
@@ -391,10 +397,8 @@ export const register: Register = on => {
       await update($, trafic, t => ({ ...t, suivi: connu.cle }))
       text = `Ticket suivi : ${connu.cle}.`
     } else if (mot === 'demo') {
-      const scenes = demonstration(await $.clock.now())
-      await update($, trafic, t => ({ ...t, attente: [...t.attente, ...scenes] }))
-      await sansGener($, () => circuler($))
-      text = 'Démonstration : deux tickets fictifs traversent le village en 40 secondes, avec un renvoi. Aucun vrai ticket n’est touché.'
+      await sansGener($, () => jouerExemple($))
+      text = 'Exemple lancé : deux tickets fictifs traversent le village en une minute, avec un renvoi. Aucun vrai ticket n’est touché.'
     }
     await $.ui.open({ id: PANNEAU, title: TITRE })
     return { text }
@@ -479,9 +483,11 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
-    const v: Village = await read($, village)
+    const reel: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
-    const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), maintenant: await $.clock.now() }
+    // Les fenêtres gardent les vraies données : on n'écrit jamais à un agent fictif.
+    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), maintenant: await $.clock.now() }
+    const { v, t } = avecDemo(reel, donnees.trafic, donnees.maintenant)
     const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
@@ -489,7 +495,8 @@ export const register: Register = on => {
     const largeurFil = Math.max(200, Math.round((compact ? largeur : Math.min(largeur, 1080) * 0.36) - 48))
     const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
     const gestes: Gestes = {
-      ouvrir: (suivante: Fenetre | undefined) => {
+      ouvrir: async (suivante: Fenetre | undefined) => {
+        if (suivante?.type === 'ticket' && estDemo(suivante.cle)) return
         brouillon = ''
         const { onglet } = suivante?.type === 'agent' ? suivante : { onglet: undefined }
         if (onglet === 'quetes' || onglet === 'prs' || onglet === 'tests') void sansGener($, () => relireSources($, false))
@@ -502,6 +509,7 @@ export const register: Register = on => {
       },
       confirmer: demande => (f ? sansGener($, () => confirmer($, f, demande)) : Promise.resolve()),
       relire: () => sansGener($, () => relireSources($, true)),
+      exemple: () => sansGener($, () => jouerExemple($)),
       suivre: cle => update($, trafic, ({ suivi: _, ...t }) => (cle ? { ...t, suivi: cle } : t)),
       ecrire: texte => {
         brouillon = texte
@@ -516,7 +524,6 @@ export const register: Register = on => {
       </outils.Box>
     ) : null
     const agents = lignesAgents(v)
-    const { trafic: t } = donnees
     const tickets = lignesTickets(v, enRoute(t))
     const retours = renvoyes(t)
     const occupes = agents.reduce((somme, l) => somme + l.actifs.length, 0)

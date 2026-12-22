@@ -46,6 +46,8 @@ export type Trafic = {
   /** Ticket choisi par l'utilisateur, et dernier qui a bougé. */
   suivi?: string
   dernier?: string
+  /** Départ de l'exemple en cours. */
+  demo?: number
 }
 
 /** Un message d'un fil de discussion. */
