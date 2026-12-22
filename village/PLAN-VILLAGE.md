@@ -281,10 +281,10 @@ de la machine. `prefers-reduced-motion` coupe les animations.
 
 - Tout va bien : un dragon rouge sombre vole lentement dans le ciel, aller-retour avec un demi-tour incliné à chaque bout.
   Il est présent dans toutes les vues du village (calque CSS `maquette/dragon_ciel.py`, boucle de 46 s, coupé si `prefers-reduced-motion`).
-- Bug critique ou prod en panne : il se pose sur la place au-dessus de l'arène et crache du feu, des brasiers et de la fumée
+- Bug critique ou prod en panne : il se pose dans la prairie, à droite de l'arbre, et crache du feu, des brasiers et de la fumée
   apparaissent sur les bâtiments, le ciel rougit et un bandeau d'alerte s'affiche en haut à gauche.
 - Script : `blender/scripts/dragon.py` (modes vol, virage, alerte, brasier) ; bandes dans `blender/rendus/dragon/`.
-- Détection : à définir (étape suivante).
+- Détection : `hooks/incident.ts`. Bug Jira à la priorité la plus haute, issue GitHub avec un label critique, ou alerte à la main (`/arene alerte`, fichier `alerte.json`).
 
 Phrases d'action, dans le ton du personnage, avec le fichier ou la commande en clair :
 - Forgeron + `Edit src/Button.tsx` → « forge src/Button.tsx » ;

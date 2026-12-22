@@ -43,6 +43,7 @@ def alleger(image, nom, qualite):
 
 
 def decor(saison=""):
+    flouter(saison)
     fin_nom = f"{saison and '_' + saison}.webp"
     alleger(vallee(153, 1233, 1080, saison), f"vallee{fin_nom}", 62)
     for i in range(3):
@@ -51,14 +52,12 @@ def decor(saison=""):
         alleger(tranche, f"vallee_{i + 1}{fin_nom}", 82)
 
 
-def flouter():
-    """Ce qu'on voit à travers une fenêtre en verre : le coin droit de la vallée, flouté. L'app ne sait pas flouter le fond."""
-    image = vallee(153, 1233, 1080)
-    image = ImageEnhance.Color(image.filter(ImageFilter.GaussianBlur(20))).enhance(1.7)
-    image.crop((684, 8, 1072, 780)).resize((97, 193), Image.LANCZOS).save(sortie / "flou.webp", quality=70, method=6)
+def flouter(saison=""):
+    """Ce qu'on voit à travers le verre : toute la vallée de la saison, floutée. L'app ne sait pas flouter le fond ; fenêtres et étiquettes montrent leur morceau, bien calé."""
+    image = vallee(0, 1386, 1386, saison).filter(ImageFilter.GaussianBlur(9))
+    ImageEnhance.Color(image).enhance(1.45).resize((231, 130), Image.LANCZOS).save(sortie / f"flou{saison and '_' + saison}.webp", quality=80, method=6)
 
 
-flouter()
 with ThreadPoolExecutor(4) as equipe:
     list(equipe.map(decor, ("", "printemps", "automne", "hiver")))
 travaux = []
@@ -69,3 +68,18 @@ for nom in ("parchemins", "potions", "armes", "potions_retour", "armes_retour"):
     travaux.append((f"images/wagon_{nom}.png", f"wagon_{nom}.webp", "RGBA", (CASE * 16, CASE), 60))
 with ThreadPoolExecutor(4) as equipe:
     list(equipe.map(lambda t: preparer(*t), travaux))
+
+# Le dragon : battement d'ailes (8 cases), demi-tour (16 cases), et posé crachant du feu (8 cases, sans le bas vide).
+DRAGON = RENDUS / "dragon"
+for nom, cases in (("vol", 8), ("virage", 16)):
+    Image.open(DRAGON / f"dragon_{nom}.png").convert("RGBA").resize((170 * cases, 170), Image.LANCZOS).save(sortie / f"dragon_{nom}.webp", quality=70, method=6)
+pose = Image.open(DRAGON / "dragon_alerte.png").convert("RGBA").crop((0, 0, 2104, 210))
+# L'ombre s'efface avant le bord droit de chaque case, sinon elle finit par un trait net.
+alpha = pose.getchannel("A")
+for case in range(8):
+    for i in range(18):
+        x = (case + 1) * 263 - 1 - i
+        colonne = alpha.crop((x, 0, x + 1, 210)).point(lambda a, k=i / 18: int(a * k))
+        alpha.paste(colonne, (x, 0))
+pose.putalpha(alpha)
+pose.save(sortie / "dragon_alerte.webp", quality=66, alpha_quality=45, method=6)

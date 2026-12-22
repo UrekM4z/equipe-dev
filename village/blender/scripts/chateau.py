@@ -61,6 +61,14 @@ for (x,y) in [(S,S),(-S,S),(S,-S),(-S,-S)]:
     flag((x,y,5.25),.9,'gold')
     for a in (0,math.pi/2,math.pi,3*math.pi/2):
         box((x+.84*math.cos(a-math.pi/4),y+.84*math.sin(a-math.pi/4),2.2),(.18,.18,.38),'win',0,rot=(0,0,a-math.pi/4))
+# châtelet des rails : la sortie des wagonnets, face à la caméra
+import lib, gares
+lib.M.update(M); gares.mats_portes()
+_P,_a=gares.repere('chateau')
+lib.box(_P(-1.02,0,1.85),(1.7,3.7,3.7),'stone',.06,rot=(0,0,_a)); lib.box(_P(-.95,0,3.75),(1.9,3.9,.22),'stone2',.04,rot=(0,0,_a))
+for _b in (-1.6,-.8,0,.8,1.6): lib.box(_P(-.3,_b,4.05),(.36,.44,.42),'stone',.03,rot=(0,0,_a))
+gares.entree('chateau','stone2','planche')
+for _b in (-1.75,1.75): lib.box(_P(.0,_b,2.75),(.05,.4,1.0),'banner',0,rot=(0,0,_a)); lib.box(_P(.03,_b,2.5),(.05,.18,.18),'gold',0,rot=(0,0,_a))
 # keep
 box((0,.4,.14+2.3),(2.6,2.6,4.6),'stone')
 box((0,.4,.14+4.75),(2.9,2.9,.3),'stone2')
@@ -78,7 +86,7 @@ for x in (-.85,.85):
     box((x,.4-1.33,3.5),(.42,.04,1.1),'banner',0)
     box((x,.4-1.35,3.2),(.18,.04,.18),'gold',0)
 # trees
-for (x,y) in [(-4.6,-1.8),(4.5,-2.4),(-3.8,3.9),(4.2,3.6),(-2.4,-4.6),(2.6,-4.8)]:
+for (x,y) in [(-4.6,-1.8),(-3.8,3.9),(4.2,3.6),(-2.4,-4.6)]:
     cyl((x,y,.14),.12,.4,'wood',6,0)
     for k,(r,h,z) in enumerate([(.7,1.0,.45),(.55,.9,.95),(.38,.8,1.4)]):
         cone((x,y,z),r,h,'leaf',8); 

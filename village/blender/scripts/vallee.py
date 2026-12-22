@@ -6,7 +6,7 @@ import bpy, math, random, sys, os, json
 from mathutils import Vector, noise
 from bpy_extras.object_utils import world_to_camera_view
 ICI = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, ICI)
-import lib
+import lib, gares
 OUT = sys.argv[1]; RES = int(sys.argv[2]) if len(sys.argv) > 2 else 1620; SPP = int(sys.argv[3]) if len(sys.argv) > 3 else 32
 W, H = 1386, 780                      # taille de la scène dans le village (px)
 DX = 153                              # colonnes ajoutées à gauche du cadre 1080
@@ -24,7 +24,8 @@ def monde(u, v, z=0.0):               # u = droite écran, v = vers le fond
     return Vector(((u - v) / math.sqrt(2), (u + v) / math.sqrt(2), z))
 
 # --- Disposition (u, v) : parcours de gauche à droite ---
-BAT = {'chateau': (-21, -3.5), 'forge': (-6.5, 11.5), 'arbre': (-9.5, -18.5), 'arene': (2.5, -3.0), 'marche': (16.5, -4.0)}
+# Placés pour que chaque voie n'ait qu'une seule grande courbe (rayon d'au moins 4 unités), sans zigzag.
+BAT = {'chateau': (-24.5, -1.7), 'forge': (-5.2, 8.3), 'arbre': (-2.8, -13.2), 'arene': (7.6, 4.3), 'marche': (17.2, 2.2)}
 PORTE = (25.0, 4.5)                 # bouche de la grotte « Livré »
 _rg = math.radians(float(os.environ.get('GROTTE_ROT', 12)))
 FACE = ((math.sin(_rg) - math.cos(_rg)) / math.sqrt(2), (-math.sin(_rg) - math.cos(_rg)) / math.sqrt(2))   # direction (u, v) vers laquelle regarde l'entrée
@@ -133,12 +134,22 @@ lib.mat('chemin', '#8d7f6b', rough=.95); lib.mat('pave', '#a59a88', rough=.9)
 def via(a, b, pli=1.5):                # chemin doux de a à b
     du, dv = b[0] - a[0], b[1] - a[1]; n = math.hypot(du, dv) or 1; pu, pv = -dv / n * pli, du / n * pli
     return [a, (a[0] + du * .35 + pu, a[1] + dv * .35 + pv), (a[0] + du * .68 + pu, a[1] + dv * .68 + pv), b]
-ROUTES = {
-    'c-f': via(BAT['chateau'], BAT['forge'], -1.5), 'c-a': via(BAT['chateau'], BAT['arbre'], 1.5),
-    'f-r': via(BAT['forge'], BAT['arene'], -1.5), 'a-r': via(BAT['arbre'], BAT['arene'], 1.5),
-    'r-m': via(BAT['arene'], BAT['marche'], 1.0),
-    'm-d': [BAT['marche'], (BAT['marche'][0] + 3.0, BAT['marche'][1] + 3.0), (PORTE[0] + FACE[0] * 4.5, PORTE[1] + FACE[1] * 4.5), (PORTE[0] + FACE[0] * .3, PORTE[1] + FACE[1] * .3)],
-}
+def ech(bat): return ECH * gares.TAILLES.get(bat, 1)
+def quai(nom, a):                      # point de la voie à la distance a devant la porte (a < 0 : à l'intérieur)
+    g = gares.GARES[nom]; (u, v), (du, dv) = BAT[g['bat']], g['uv']; d = g['d'] * ech(g['bat']) + a
+    return (u + du * d, v + dv * d)
+def cap(nom): return gares.GARES[nom]['uv'] if nom != 'grotte' else FACE
+def relier(a, b):                      # une seule courbe : tout droit hors de la porte a, tout droit vers la porte b
+    P, Q = quai(a, .4), quai(b, .4) if b != 'grotte' else (PORTE[0] + FACE[0] * 1.6, PORTE[1] + FACE[1] * 1.6)
+    (c0, s0), (c1, s1) = cap(a), cap(b); dx, dy = Q[0] - P[0], Q[1] - P[1]; det = c1 * s0 - c0 * s1
+    s, t = (c1 * dy - s1 * dx) / det, (c0 * dy - s0 * dx) / det                          # les deux droites se croisent en X = P + s.cap(a) = Q + t.cap(b)
+    assert s > 0 and t > 0, (a, b, s, t); X = (P[0] + c0 * s, P[1] + s0 * s)
+    arc = [tuple((1 - k) ** 2 * P[j] + 2 * k * (1 - k) * X[j] + k * k * Q[j] for j in (0, 1)) for k in [i / 12 for i in range(13)]]
+    fin = [quai(b, 0), quai(b, -1.0)] if b != 'grotte' else [(PORTE[0] + FACE[0] * .3, PORTE[1] + FACE[1] * .3)]
+    return [quai(a, -1.0), quai(a, 0)] + arc + fin
+PORTES = {'c-f': ('chateau', 'forge_e'), 'c-a': ('chateau', 'arbre_e'), 'f-r': ('forge_s', 'arene_e'), 'a-r': ('arbre_s', 'arene_f'), 'r-m': ('arene_s', 'marche_e'), 'm-d': ('marche_s', 'grotte')}
+ROUTES = {k: relier(*v) for k, v in PORTES.items()}
+ROUTES['r-m'] = ROUTES['r-m'][:-1] + [BAT['marche']]; ROUTES['m-d'] = [BAT['marche']] + ROUTES['m-d'][1:]     # le marché se traverse à découvert
 def lisse(pts, n=16):                  # Catmull-Rom en (u, v), puis chaque point posé sur le sol
     P = [pts[0]] + list(pts) + [pts[-1]]; res = []
     for i in range(1, len(P) - 2):
@@ -163,7 +174,7 @@ for k, pts in ROUTES.items(): ruban(k, pts, 1.9 if k != 'entree' else 1.5)
 
 # --- Bâtiments : on rejoue chaque script sans son île ni son rendu ---
 def neutre(*a, **k): pass
-lib.plateau = neutre; lib.render = neutre; lib.reset = lambda seed=3: random.seed(seed)
+gares.lib = lib; lib.plateau = neutre; lib.render = neutre; lib.reset = lambda seed=3: random.seed(seed)
 def poser(nom, u, v):
     avant = set(bpy.data.objects)
     src = open(os.path.join(ICI, nom + '.py'), encoding='utf-8').read()
@@ -180,7 +191,9 @@ def poser(nom, u, v):
     for o in list(vide.children) if SAISON != 'hiver' else []:             # la neige des bâtiments ne reste qu'en hiver
         mats = [m.material.name for m in o.material_slots if m.material]
         if mats and all(n.startswith('snow') for n in mats): bpy.data.objects.remove(o)
-    vide.location = monde(u, v, hauteur(u, v) - .14 * ECH); vide.scale = (ECH,) * 3
+    for o in vide.children:
+        if o.name.startswith('ouverte_'): o.hide_render = True
+    vide.location = monde(u, v, hauteur(u, v) - .14 * ech(nom)); vide.scale = (ech(nom),) * 3
     return vide
 for k, (u, v) in BAT.items(): poser(k, u, v)
 if SAISON == 'automne':                                                   # les sapins des bâtiments roussissent aussi
@@ -200,6 +213,10 @@ for o in list(MAINS):                                                    # enfan
 grotte = bpy.data.objects.new('grotte', None); bpy.context.collection.objects.link(grotte)
 for o in objs_g:
     if o.parent is None: o.parent = grotte
+lib.mat('barreau', '#4a4258', rough=.5, metal=.4)                        # herse de la grotte, levée au passage d'un wagonnet
+for i in range(7):
+    x = -1.35 + .45 * i; o = lib.cyl((x, -2.2, 0), .075, 2.45 - .28 * abs(x) ** 1.6, 'barreau', 6, 0); o.name = 'porte_grotte'; o.parent = grotte
+for z in (.5, 1.2, 1.9): o = lib.box((0, -2.2, z), (2.9 - .5 * (z > 1.5), .1, .1), 'barreau', 0); o.name = 'porte_grotte'; o.parent = grotte
 grotte.rotation_euler[2] = GROTTE_ROT; grotte.scale = (GROTTE_ECH,) * 3
 bouche = Vector((0, -1.9 * GROTTE_ECH, 0)); bouche.rotate(grotte.rotation_euler)
 pu, pv = PORTE
@@ -325,19 +342,32 @@ bpy.context.view_layer.update()
 def ecran(p):
     c = world_to_camera_view(sc, cam, p); return [round(c.x * W - DX, 1), round((1 - c.y) * H, 1)]
 def local(nom, x, y, z):
-    u, v = BAT[nom]; return ecran(monde(u, v, hauteur(u, v) - .14 * ECH) + Vector((x, y, z)) * ECH)
+    u, v = BAT[nom]; return ecran(monde(u, v, hauteur(u, v) - .14 * ech(nom)) + Vector((x, y, z)) * ech(nom))
 def courbe(nom):
     return [ecran(monde(u, v, hauteur(u, v) + .1)) for (u, v) in POINTS[nom][::2]] + [ecran(monde(*POINTS[nom][-1], hauteur(*POINTS[nom][-1]) + .1))]
-random.seed(4)
+def effets():                          # ce que le village anime : lave, feux, lanternes, à l'endroit exact du décor
+    D = -math.pi / 4; Q = lambda a, b, z: (a * math.cos(D) - b * math.sin(D), a * math.sin(D) + b * math.cos(D), z)
+    c = Q(4.75, 0, .42); tour = lambda n: [2 * math.pi * i / n for i in range(n)]
+    h = lambda a: 3.15 + 1.5 * max(0, math.cos(a - 3 * math.pi / 4)) + .95; F = 3 * math.pi / 4
+    return {'bassin': [local('forge', c[0] + .9 * math.cos(t), c[1] + .9 * math.sin(t), .43) for t in tour(18)],
+            'coulee': [local('forge', *Q(a, b, .41)) for a, b in ((2.95, -.55), (3.9, -.55), (3.9, .55), (2.95, .55))],
+            'four': [local('forge', *Q(2.99, b, z)) for b, z in [(-1.28, .35), (1.28, .35)] + [(1.28 * math.cos(math.pi * i / 12), 1.4 + 1.28 * math.sin(math.pi * i / 12)) for i in range(13)]],
+            'cheminee': local('forge', -.3, .3, 7.7),
+            'feux': [local('arene', .5, -.1, 1.55) + [1.5]] + [local('arene', 4.1 * math.cos(a), 4.1 * math.sin(a), h(a) + .1) + [1.0] for a in (F, F + 1.05, F - 1.05, F + 2.45, F - 2.45)],
+            'lanternes': [local('arbre', *p) for p in ((-3.0, -.6, 4.0), (3.1, -.2, 4.1), (1.1, -2.9, 4.0), (-1.0, -2.7, 3.9), (2.5, -2.2, 3.7), (-3.4, .9, 3.9))],
+            'couronne': local('arbre', 0, .3, 7.4)}
 data = {'taille': [W, H], 'batiments': {k: local(k, 0, 0, .14) for k in BAT}, 'porte': ecran(monde(*PORTE, hauteur(*PORTE))),
         'routes': {k: courbe(k) for k in ROUTES},
-        'effets': {'forge_fumee': local('forge', 2.1, 1.0, 7.0), 'forge_feu': local('forge', 2.65, -.45, 1.15),
-                   'arbre_halo': local('arbre', 0, .6, 5), 'arbre_lucioles': [local('arbre', r * math.cos(a), .6 + r * math.sin(a), z) for a, r, z in [(random.uniform(0, 6.28), random.uniform(1.6, 2.8), random.uniform(3.6, 7)) for _ in range(8)]],
-                   'arene_torches': [local('arene', tx, -4.7, 1.65) for tx in (-.9, .9)], 'marche_fontaine': local('marche', 0, .3, 1.9),
-                   'chateau_fenetres': [local('chateau', wx, .4 - 1.35, wz) for wx, wz in [(0, 1.6), (-.6, 1.6), (.6, 1.6), (0, 3.2), (-.6, 3.2), (.6, 3.2)]]},
+        'effets': effets(),
         'px_par_unite': round(W / ORTHO, 2)}
 json.dump(data, open(os.path.join(OUT, 'vallee.json'), 'w'), indent=1)
+CADRE = os.environ.get('CADRE')        # x0,y0,x1,y1 entre 0 et 1 : un essai sur une partie de l'image
+if CADRE:
+    x0, y0, x1, y1 = map(float, CADRE.split(',')); sc.render.use_border = sc.render.use_crop_to_border = True
+    sc.render.border_min_x, sc.render.border_max_x, sc.render.border_min_y, sc.render.border_max_y = x0, x1, 1 - y1, 1 - y0
 sc.render.filepath = os.path.join(OUT, 'vallee.png'); bpy.ops.render.render(write_still=True)
+if os.environ.get('CALQUES') == '1':
+    exec(compile(open(os.path.join(ICI, 'calques.py'), encoding='utf-8').read(), 'calques.py', 'exec'))
 
 # --- Calque des ombres de la grotte : NB images, fond transparent, le reste du décor en « holdout » (il cache les bras) ---
 if os.environ.get('SANS_OMBRES') != '1':

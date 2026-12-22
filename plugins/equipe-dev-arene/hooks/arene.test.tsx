@@ -5,13 +5,17 @@ import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
+import type { Trajet } from '../types'
+import { EFFETS, PORTES, SILHOUETTES, VOIES } from './gares'
+import { lueur, vivant } from './vivant'
 import { dorure, wagonnet } from './voies'
 import {
   BADGES, PROFIL_VIDE, compterBloquants, gagner, gainOutil, lireProfil, lireSaison, niveauDe, profilDemo, saisonDe, titreDe, xpDuJour,
 } from './jeu'
 import { ambiance, auras, eclat } from './magie'
-import { SOURCES_VIDES, lireCache, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
-import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres } from './etat'
+import { ALERTE_VIDE, dangers, enClair, eteindre, lireAlerte } from './incident'
+import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
+import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -710,6 +714,49 @@ test('règles : les wagonnets tiennent dans la limite et ne dépendent que d’e
   expect(dorure(['c-a', 'm-d'])).toContain('#ffc83d')
 })
 
+test('règles : chaque voie part d’une porte et arrive à une porte, que le wagonnet ouvre', () => {
+  for (const v of Object.values(VOIES)) {
+    const [[de, a], [vers, b]] = v.gares
+    expect(a > 0 && a < b && b <= 1 && de in PORTES && vers in PORTES).toBe(true)
+  }
+  const images = { wagon_parchemins: 'AAAA', portes: 'BBBB' }
+  const trajet = { id: 'x', cle: 'VIL-1', metier: 'back', debut: 0, fin: 1, legs: [{ route: 'c-a', retour: false }, { route: 'a-r', retour: false }] } satisfies Trajet
+  const svg = wagonnet(trajet, images, false, 1)
+  // Une porte au départ et une à l'arrivée de chaque tronçon, et le mur qui passe devant.
+  expect(svg.split('<clipPath').length - 1).toBe(4)
+  expect(svg.split('href="#planche"').length - 1).toBe(4)
+  expect(svg).toContain('mask="url(#w)"')
+  // Sans la planche des portes ouvertes, le wagonnet roule quand même.
+  expect(wagonnet(trajet, { wagon_parchemins: 'AAAA' }, false, 1)).not.toContain('#planche')
+})
+
+test('la lave, les feux et les lumières sont animés, la lueur du survol épouse chaque bâtiment', async ($, on) => {
+  monde(on)
+  const svg = vivant()
+  expect(svg.length < MAX_SVG && !/NaN|undefined/.test(svg)).toBe(true)
+  expect(vivant()).toBe(svg)
+  expect(EFFETS.feux.length).toBe(6)
+  await $.session.start(DEMARRAGE)
+  // `findAll` ne rend pas les survols : on lit l'arbre dessiné.
+  const arbre = JSON.stringify(await $.ui.render({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 140 } } as never))
+  const survols = [...arbre.matchAll(/"hover":(\{[^}]*\})/g)].map(x => JSON.parse(x[1] ?? '{}') as { scope?: string; display?: string })
+  for (const role of NOMS_ROLES) {
+    expect(SILHOUETTES[role].startsWith('M') && lueur(role).includes('#ffc83d')).toBe(true)
+    // La zone cliquable et la lueur sont dans le même groupe ; plus de carré de couleur.
+    expect(survols.filter(h => h.scope === `lieu-${role}`).map(h => h.display ?? '').sort()).toEqual(['', 'flex'])
+  }
+  expect(arbre).not.toContain('8fc2ff')
+})
+
+test('règles : les étiquettes sont en verre, avec portrait au repos et avancement au travail', () => {
+  const images = { flou: 'FLOU', chef: 'CHEF', forgeron: 'FORGE' }
+  const repos = vie(VIDE, images, 1920, PROFIL_VIDE)
+  expect(repos.split('href="#flou"').length - 1).toBe(5)
+  expect(repos).toContain('au repos · aucun ticket')
+  // Un même personnage : sur la carte, et dans son étiquette.
+  expect(repos.split('base64,CHEF').length - 1).toBe(2)
+})
+
 test('le Sorcier prend un ticket : un wagonnet part, puis les rails restent dorés', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
@@ -928,9 +975,88 @@ test('chaque saison montre sa vallée, et une saison qui ne s’enregistre pas l
     const ui = await monter($, 140)
     await ui.unmount()
     expect(m.lus).toContain(fichier)
+    // Le verre des fenêtres et des étiquettes montre la même saison que le décor.
+    expect(m.lus).toContain(fichier.replace('vallee_1', 'flou'))
   }
   expect(m.places.every(p => p === 'full')).toBe(true)
   m.verrou.ferme = true
   const { text } = await $.command.run({ command: 'arene', args: 'saison hiver' } as never)
   expect(text).toContain('Pas enregistré')
+})
+
+// --- Le dragon ---
+
+const bug = (key: string, type: string, priorite: string, categorie = 'new') =>
+  ({ key, fields: { summary: `Titre ${key}`, issuetype: { name: type }, priority: { name: priorite }, status: { name: 'x', statusCategory: { key: categorie } } } })
+
+test('règles : seul un bug critique ouvert met le feu', () => {
+  const jira = lireJira(JSON.stringify({ issues: [
+    bug('VIL-1', 'Bug', 'Highest'), bug('VIL-2', 'Story', 'Highest'), bug('VIL-3', 'Bug', 'Medium'), bug('VIL-4', 'Bug', 'Critique', 'done'), bug('VIL-5', 'Anomalie', 'Bloquant'),
+  ] })) ?? []
+  expect(jira.filter(t => t.critique).map(t => t.cle)).toEqual(['VIL-1', 'VIL-5'])
+  const labels = (number: number, ...noms: string[]) => ({ number, title: 't', labels: noms.map(name => ({ name })) })
+  const github = lireIssues(JSON.stringify([labels(1, 'priority: critical'), labels(2, 'bug', 'equipe-dev'), labels(3, 'P0'), labels(4, 'not-critical')])) ?? []
+  expect(github.filter(t => t.critique).map(t => t.cle)).toEqual(['GH-1', 'GH-3'])
+
+  const sources = { ...SOURCES_VIDES, tickets: { etat: '', liste: jira } }
+  const liste = dangers({ ...ALERTE_VIDE, raison: 'prod en panne' }, sources, [])
+  expect(enClair(liste)).toBe('prod en panne (+2)')
+  // Livré par l'équipe, ou éteint à la main : le feu ne reprend pas.
+  expect(dangers(ALERTE_VIDE, sources, [{ cle: 'VIL-1', titre: '', etat: 'livre', ordre: 1 }]).map(d => d.cle)).toEqual(['VIL-5'])
+  expect(dangers(eteindre({ ...ALERTE_VIDE, raison: 'x' }, liste), sources, [])).toEqual([])
+  expect(lireAlerte('{"raison":')).toBeUndefined()
+  expect(lireAlerte('')).toEqual(ALERTE_VIDE)
+})
+
+const dessine = async ($: Moteur, bodyColumns = 160) => JSON.stringify(await $.ui.render({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns } } as never))
+
+test('/arene alerte met le feu, « Éteindre le feu » l’arrête, et tout est gardé dans le dossier d’état', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: '' } as never)
+  expect(await dessine($)).toContain('Le dragon vole dans le ciel')
+  await $.command.run({ command: 'arene', args: 'alerte paiement en panne' } as never)
+  expect(JSON.parse(m.tous[`${ETAT}/alerte.json`] ?? '{}').raison).toBe('paiement en panne')
+  await m.horloge.advance(2000)
+  expect(m.toasts.some(t => t.includes('dragon attaque') && t.includes('paiement en panne'))).toBe(true)
+  const feu = await dessine($)
+  expect(feu).toContain('Le village brûle')
+  expect(feu).not.toContain('Le dragon vole dans le ciel')
+  expect(await lire($, 'terminal')).toContain('paiement en panne')
+
+  const ui = await $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 160 } })
+  await ui.press({ key: 'eteindre' })
+  await ui.unmount()
+  await m.horloge.advance(2000)
+  expect(await dessine($)).toContain('Le dragon vole dans le ciel')
+  expect(m.toasts.some(t => t.includes('feu est éteint'))).toBe(true)
+  expect(JSON.parse(m.tous[`${ETAT}/alerte.json`] ?? '{}').raison).toBeUndefined()
+})
+
+test('un bug critique met le feu et mène à la quête ; livré, le feu s’éteint', async ($, on) => {
+  const liste = [{ cle: 'VIL-60', titre: 'Paiement impossible', type: 'Bug', statut: 'À faire', critique: true }]
+  const m = monde(on, { [`${ETAT}/sources.json`]: JSON.stringify({ ...SOURCES_VIDES, date: 1, tickets: { etat: '', liste } }) })
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: '' } as never)
+  await dessine($)
+  await m.horloge.advance(4000)
+  expect(await dessine($)).toContain('VIL-60 · Paiement impossible')
+  const ui = await $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 160 } })
+  await ui.press({ key: 'envoyer-equipe' })
+  await ui.unmount()
+  expect(await dessine($)).toContain('Lancer la quête (1)')
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-60': { cle: 'VIL-60', titre: 'Paiement impossible', etat: 'livre', ordre: 1 } } })
+  await m.horloge.advance(4000)
+  expect(await dessine($)).not.toContain('Le village brûle')
+})
+
+test('/arene demo dragon : le feu s’arrête tout seul et rien n’est enregistré', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: 'demo dragon' } as never)
+  await m.horloge.advance(10_000)
+  expect(await dessine($)).toContain('Le village brûle')
+  await m.horloge.advance(40_000)
+  expect(await dessine($)).not.toContain('Le village brûle')
+  expect(m.tous[`${ETAT}/alerte.json`]).toBeUndefined()
 })

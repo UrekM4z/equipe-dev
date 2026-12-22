@@ -7,10 +7,14 @@ Un clic sur un bâtiment ou un ticket ouvre sa fenêtre : discussion avec le Che
 On peut y choisir des tickets (Jira ou issues GitHub) et des PR, puis lancer une quête, une relecture ou un test. Chaque envoi montre la commande et attend une confirmation.
 Un wagonnet part à chaque passage d'étape ; un renvoi revient en rouge.
 Chaque mission rapporte de l'XP : niveaux, titres, badges et auras. Le décor suit la saison : arbres en fleurs, prairie d'été, forêt rousse, ou neige et flocons (`/arene saison <nom>` pour en choisir une).
-Pas encore de dragon ni de chroniques.
+
+La lave de la forge, les feux de l'arène et les lumières de l'arbre bougent en permanence. Les portes s'ouvrent au passage des wagonnets, et le bâtiment survolé s'entoure d'une lueur dorée.
+Un dragon vole dans le ciel quand tout va bien. Bug critique ou prod en panne : il se pose, crache du feu et le village brûle.
+Pas encore de chroniques.
 
 - Ouvrir le village : `/arene`, en plein écran. Échap ou « Réduire » le ramène à côté de la discussion, « Plein écran » l'agrandit de nouveau. Il s'ouvre aussi tout seul, sans prendre l'écran, au premier agent de l'équipe lancé.
-- Le décor du mod vient de `blender/rendus/vallee-large.jpg` (Blender 5.3) : `python chemins.py rails <sortie> 2400 24` depuis `blender/scripts`, avec `SAISON=printemps`, `automne` ou `hiver` pour les trois autres (`vallee-large-<saison>.jpg`), puis `scripts/images-mod.py`. `ECH` (0,66) règle la taille des bâtiments face à la montagne ; la changer oblige à reprendre `ECHELLE` et `PLACES` dans `hooks/dessin.ts`. La maquette garde l'ancien décor.
+- Le décor du mod est calculé par Blender 5.3 : `CALQUES=1 python chemins.py rails <dossier>/<saison> 2400 24` depuis `blender/scripts`, une fois par saison (`SAISON=ete`, `printemps`, `automne`, `hiver`), avec `MASQUES=1` en plus pour l'été. Puis `python village/scripts/gares-mod.py ranger <dossier>`, `images-mod.py` et `python village/scripts/gares-mod.py mod plugins/equipe-dev-arene`.
+- Les rails entrent dans les bâtiments par des portes (`blender/scripts/gares.py`). Chaque porte est rendue fermée dans le décor, et ouverte dans un petit morceau que le wagonnet découvre en passant. `hooks/gares.ts` est écrit par script : ne pas le modifier à la main.
 - Parler au Chef écrit dans la conversation principale. Parler à un agent au travail lui parle en direct ; sinon, le message passe par `/equipe-dev:parler`.
 - Jira et GitHub sont lus à l'ouverture d'une page si les données ont plus de 2 minutes, ou avec ⟳. Le village n'y écrit jamais. Le jeton Jira de `secrets.json` ne part que vers `https://<espace>.atlassian.net`.
 - Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.
@@ -20,6 +24,9 @@ Pas encore de dragon ni de chroniques.
 - L'XP est propre à la machine et partagée entre ses projets : 50 par mission terminée, un peu pour les modifications et les tests, 400 au plus par agent et par jour. L'onglet « Fiche » d'un personnage montre son niveau et ses badges.
 - `/arene saison <printemps|ete|automne|hiver|auto>` force la saison, `/arene profil <nom>` renomme la machine, `/arene sync` relit Jira et GitHub, `/arene reset` remet les scores à zéro après confirmation.
 - Sans ticket en cours, le bouton « Voir un exemple » (ou `/arene demo`) joue une minute de travail fictif, sans toucher aux vrais tickets.
+- Le dragon attaque pour un ticket Jira de type bug (ou incident, anomalie…) à la priorité la plus haute, ou pour une issue GitHub avec un label comme `critical`, `incident` ou `P0`. Il repart quand le ticket est livré ou fermé, ou avec « Éteindre le feu ».
+- Le village ne sait pas voir seul que la prod est en panne : `/arene alerte <raison>` donne l'alerte, `/arene alerte fin` la lève. Un script peut faire pareil en écrivant `{"raison": "prod en panne"}` dans `alerte.json`, dans le dossier d'état.
+- Une fois le village affiché, Jira et GitHub sont relus toutes les 5 minutes, pour voir venir le dragon. `/arene demo dragon` montre l'attaque pendant 45 secondes.
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.
 - Les tickets viennent de la file `equipe-ticket` du projet ouvert.

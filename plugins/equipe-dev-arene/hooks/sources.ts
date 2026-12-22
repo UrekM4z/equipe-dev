@@ -1,6 +1,7 @@
 // Tickets et PR à choisir dans le village, sans accès au moteur : tout est testable directement.
 import type { Role, Sources, Ticket, TicketSource, Verification, PullRequest } from '../types'
 import type { Envoi } from './discussion'
+import { critiqueGithub, critiqueJira } from './incident'
 
 export const SOURCES_VIDES: Sources = { date: 0, enCours: false, tickets: { etat: '', liste: [] }, prs: { etat: '', liste: [] }, moi: '' }
 /** Au-delà, une page qui s'ouvre relit Jira et GitHub. */
@@ -51,7 +52,7 @@ export function lireReglages(json: string): Reglages {
 export const depotValide = (depot: string) => (/^[A-Za-z0-9][\w.-]*\/[\w.-]+$/.test(depot) ? depot : '')
 
 export const urlJira = (site: string, jql: string) =>
-  `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,issuetype,status&maxResults=50`
+  `${site}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=summary,issuetype,status,priority&maxResults=50`
 
 /** Une clé qui peut être mise dans une commande sans risque. */
 const CLE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/
@@ -62,7 +63,10 @@ export function lireJira(json: string): TicketSource[] | undefined {
   return liste(lu.issues)
     .map(i => {
       const champs = objet(i.fields)
-      return { cle: texte(i.key), titre: texte(champs.summary), type: texte(objet(champs.issuetype).name), statut: texte(objet(champs.status).name) }
+      const statut = objet(champs.status)
+      const type = texte(objet(champs.issuetype).name)
+      const critique = critiqueJira(type, texte(objet(champs.priority).name), texte(objet(statut.statusCategory).key) === 'done')
+      return { cle: texte(i.key), titre: texte(champs.summary), type, statut: texte(statut.name), ...(critique ? { critique } : {}) }
     })
     .filter(t => CLE.test(t.cle))
 }
@@ -72,7 +76,10 @@ export function lireIssues(json: string): TicketSource[] | undefined {
   if (!Array.isArray(lu)) return undefined
   return liste(lu)
     .filter(i => !i.pull_request && Number.isInteger(i.number))
-    .map(i => ({ cle: `GH-${String(i.number)}`, titre: texte(i.title), type: 'Issue', statut: '' }))
+    .map(i => ({
+      cle: `GH-${String(i.number)}`, titre: texte(i.title), type: 'Issue', statut: '',
+      ...(critiqueGithub(liste(i.labels).map(l => texte(l.name))) ? { critique: true } : {}),
+    }))
 }
 
 function verification(controles: Objet[]): Verification {

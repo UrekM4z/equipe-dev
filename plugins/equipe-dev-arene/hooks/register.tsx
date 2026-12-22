@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Village } from '../types'
+import type { Actif, Alerte, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Village } from '../types'
 import { CLAIR } from './couleurs'
 import { TRANCHES, cadrer, colonnes, decor, estCompact, grossir, resume, vie, vuePanneau, vuePleine, zone } from './dessin'
 import {
@@ -9,18 +9,21 @@ import {
 } from './discussion'
 import type { Sujet } from './discussion'
 import {
-  ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  NOMS_ROLES, ROLES, VIDE, actionDe, cleDans, couper, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
 } from './etat'
 import type { LigneAgent } from './etat'
+import { dragonCalme, dragonColere, incendie } from './dragon'
 import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
+import { ALERTE_VIDE, EXEMPLE, dangers, enClair, eteindre, lireAlerte } from './incident'
 import { PROFIL_VIDE, SAISON, compterBloquants, gagner, gainOutil, jourDe, lireProfil, lireSaison, milliers, niveauDe, profilDemo, saisonDe, titreDe, xpTotal } from './jeu'
 import type { Fait } from './jeu'
 import { ambiance, auras, eclat } from './magie'
-import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
+import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, urlJira } from './sources'
 import type { Reglages } from './sources'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller, panneau } from './verre'
+import { lueur, vivant } from './vivant'
 import { dorure, wagonnet } from './voies'
 
 const PANNEAU = 'village'
@@ -34,11 +37,12 @@ const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}
 const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
 const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
 const trafic = atom({ plugin: 'equipe-dev-arene', key: 'trafic' } as const, TRAFIC_VIDE, { shape: 'trafic-1' })
+const alerte = atom({ plugin: 'equipe-dev-arene', key: 'alerte' } as const, ALERTE_VIDE, { shape: 'alerte-1' })
 const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROFIL_VIDE, { shape: 'profil-1' })
 const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
-const IMAGES = [...WAGONS, 'flou', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const IMAGES = [...WAGONS, 'dragon_vol', 'dragon_virage', 'dragon_alerte', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
 const decors: Partial<Record<Saison, Promise<Record<string, string>>>> = {}
 /** Des images du mod. `suffixe` choisit la version d'une saison ; les clés restent les noms simples. */
@@ -54,7 +58,7 @@ const lireImages = async ($: EngineInterface, noms: readonly string[], suffixe =
 /** Les personnages, puis la vallée de la saison, lue la première fois qu'on la montre. */
 async function chargerImages($: EngineInterface, saison: Saison) {
   const communes = (images ??= lireImages($, IMAGES))
-  const vallee = (decors[saison] ??= lireImages($, ['vallee', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
+  const vallee = (decors[saison] ??= lireImages($, ['vallee', 'flou', 'portes', ...TRANCHES], saison === 'ete' ? '' : `_${saison}`))
   return { ...(await communes), ...(await vallee) }
 }
 
@@ -126,7 +130,9 @@ async function relever($: EngineInterface) {
       if (cle) await update($, village, v => modifier(v, id, { cle }))
     }
     await releverProjet($, ici)
+    await surveiller($, ici.dossier)
   } finally {
+    await sansGener($, () => finirExemple($))
     await sansGener($, () => circuler($))
     releveEnCours = false
   }
@@ -136,6 +142,47 @@ async function jouerExemple($: EngineInterface) {
   const depart = await $.clock.now()
   await update($, trafic, t => (t.demo !== undefined ? t : { ...t, demo: depart, attente: [...t.attente, ...demonstration(depart)] }))
   await circuler($)
+}
+
+// --- Le dragon ---
+
+/** Le village a été affiché dans cette session : on peut alors relire Jira et GitHub de temps en temps, pour voir venir le dragon. */
+let affiche = false
+const RONDE_DRAGON = 5 * 60 * 1000
+let danger: string | undefined
+const menaces = async ($: EngineInterface) => dangers(await read($, alerte), await read($, sources), (await read($, village)).tickets)
+
+/** Relit alerte.json, et prévient quand le dragon attaque ou s'en va. */
+async function surveiller($: EngineInterface, dossier: string) {
+  const lue = lireAlerte(await $.fs.read(`${dossier}/alerte.json`).catch(() => ''))
+  const avant = await read($, alerte)
+  const suivante = lue && { ...lue, ...(avant.demo !== undefined ? { demo: avant.demo } : {}) }
+  if (suivante && JSON.stringify(suivante) !== JSON.stringify(avant)) await update($, alerte, () => suivante)
+  if (affiche) void sansGener($, () => relireSources($, false, RONDE_DRAGON))
+  const maintenant = enClair(await menaces($))
+  if (danger !== undefined && maintenant !== danger) {
+    if (maintenant) $.ui.toast(`🐉 Le dragon attaque le village : ${maintenant}`)
+    else $.ui.toast('🌤️ Le feu est éteint, le dragon repart dans le ciel.')
+  }
+  danger = maintenant
+}
+
+async function finirExemple($: EngineInterface) {
+  const { demo } = await read($, alerte)
+  if (demo !== undefined && (await $.clock.now()) - demo >= EXEMPLE) await update($, alerte, a => eteindre(a, []))
+}
+
+/** Garde l'alerte dans le dossier d'état : toutes les sessions du projet voient le même feu. */
+async function changerAlerte($: EngineInterface, changer: (a: Alerte) => Alerte) {
+  const { dossier } = await read($, projet)
+  const suivante = changer(await read($, alerte))
+  const { demo: _, ...gardee } = suivante
+  if (dossier) await $.fs.write(`${dossier}/alerte.json`, JSON.stringify(gardee))
+  await update($, alerte, () => suivante)
+}
+const calmer = async ($: EngineInterface) => {
+  const liste = await menaces($)
+  await changerAlerte($, a => eteindre(a, liste))
 }
 
 /** Fait partir et arriver les wagonnets. */
@@ -239,7 +286,7 @@ async function lirePrsSource($: EngineInterface, { reglages: { depot } }: Lieu):
 
 let relecture = false
 /** Relit Jira et GitHub. Sans `force`, seulement si les données ont plus de deux minutes. Une panne garde l'ancienne liste. */
-async function relireSources($: EngineInterface, force: boolean) {
+async function relireSources($: EngineInterface, force: boolean, age = FRAICHEUR) {
   if (relecture) return
   relecture = true
   try {
@@ -248,8 +295,8 @@ async function relireSources($: EngineInterface, force: boolean) {
     const fichier = `${ici.dossier}/sources.json`
     let avant = await read($, sources)
     if (!avant.date) avant = lireCache(await $.fs.read(fichier).catch(() => '')) ?? avant
-    if (!force && (await $.clock.now()) - avant.date < FRAICHEUR) {
-      await update($, sources, () => avant)
+    if (!force && (await $.clock.now()) - avant.date < age) {
+      if (avant !== (await read($, sources))) await update($, sources, () => avant)
       return
     }
     await update($, sources, () => ({ ...avant, enCours: true }))
@@ -449,6 +496,17 @@ export const register: Register = on => {
       if (!connu) return { text: `Ticket ${cle ?? ''} introuvable dans la file.` }
       await update($, trafic, t => ({ ...t, suivi: connu.cle }))
       text = `Ticket suivi : ${connu.cle}.`
+    } else if (mot === 'alerte') {
+      const raison = couper(e.args.trim().slice(mot.length).trim(), 80)
+      if (!(await read($, projet)).dossier) return { text: 'Aucun projet reconnu ici : pas d’alerte possible.' }
+      const fin = /^(fin|stop|off)$/i.test(raison)
+      const rate = await tenter(() => (fin ? calmer($) : changerAlerte($, a => ({ ...a, raison: raison || 'prod en panne' }))))
+      if (rate) return { text: rate }
+      text = fin ? 'Alerte levée : le dragon repart.' : `Alerte donnée : ${raison || 'prod en panne'}. Pour l’arrêter : /arene alerte fin.`
+    } else if (mot === 'demo' && /^dragon$/i.test(cle ?? '')) {
+      const demo = await $.clock.now()
+      await update($, alerte, a => ({ ...a, demo }))
+      text = 'Exemple lancé : le dragon attaque pendant 45 secondes. Rien n’est enregistré.'
     } else if (mot === 'demo') {
       await sansGener($, () => jouerExemple($))
       text = 'Exemple lancé : deux tickets fictifs traversent le village en une minute, avec un renvoi. Aucun vrai ticket n’est touché.'
@@ -574,6 +632,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANNEAU }, async ($, e) => {
+    affiche = true
     const reel: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
     // Les fenêtres gardent les vraies données : on n'écrit jamais à un agent fictif.
@@ -582,7 +641,10 @@ export const register: Register = on => {
     if (t.demo !== undefined) donnees.profil = profilDemo(donnees.profil)
     const p = donnees.profil
     const saison = saisonDe(donnees.maintenant, p.saison)
-    const sprites = e.surface === 'terminal' ? undefined : await chargerImages($, saison)
+    const cri = await read($, alerte)
+    const menace = dangers(cri, donnees.sources, reel.tickets)
+    const feu = menace.length > 0
+    const sprites = e.surface === 'terminal' ? undefined : { ...(await chargerImages($, saison)), ...(feu ? { incendie: 'oui' } : {}) }
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
     const plein = e.props.placement === 'full' && !compact
@@ -591,7 +653,14 @@ export const register: Register = on => {
     const part = (max: number, px: number) => Math.min(max, Math.round((px / largeur) * 100))
     // Les marges et les bords des deux cadres prennent environ 48 pixels.
     const largeurFil = Math.max(200, Math.round((compact ? largeur : (largeur * part(36, 420)) / 100) - 48))
-    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined)
+    // Ce qu'une fenêtre posée sur la carte recouvre : à une demi-ligne du haut et une colonne du bord.
+    const surCarte = (pourcent: number, aDroite: boolean) => {
+      const u = vue.l / largeur
+      const l = (vue.l * pourcent) / 100
+      const marge = PX_COLONNE * u
+      return { x: Math.round(aDroite ? vue.x + vue.l - l - marge : vue.x + marge), y: Math.round(vue.y + (PX_LIGNE / 2) * u), l: Math.round(l) }
+    }
+    const outils = habiller($.ui.resolve(e), sprites, e.surface === 'desktop' ? largeurFil : undefined, compact ? undefined : surCarte(part(f ? 36 : 34, f ? 420 : 380), true))
     const gestes: Gestes = {
       ouvrir: async (suivante: Fenetre | undefined) => {
         if (suivante?.type === 'ticket' && estDemo(suivante.cle)) return
@@ -621,6 +690,19 @@ export const register: Register = on => {
         <outils.Button key="fermer-annonce" onPress={() => update($, ouverte, o => (o.ouverte ? { ouverte: o.ouverte } : {}))}>✕</outils.Button>
       </outils.Box>
     ) : null
+    const visee = menace.find(d => d.cle)
+    const surLeFeu = !!visee && occupe(visee.cle, reel.tickets, Object.values(reel.actifs)) !== ''
+    const sinistre = feu && (
+      <outils.Box flexDirection="column" gap={0.5}>
+        <outils.Text color="#ffb4a2" size="footnote" weight="semibold">🔥 Alerte · {couper(enClair(menace), 90)}</outils.Text>
+        <outils.Box gap={1}>
+          {visee && !surLeFeu && (
+            <outils.Button key="envoyer-equipe" variant="primary" onPress={() => gestes.ouvrir({ type: 'agent', role: 'lead', onglet: 'quetes', coches: [visee.cle] })}>Envoyer l’équipe</outils.Button>
+          )}
+          <outils.Button key="eteindre" onPress={() => sansGener($, () => calmer($))}>{cri.demo === undefined ? 'Éteindre le feu' : 'Arrêter l’exemple'}</outils.Button>
+        </outils.Box>
+      </outils.Box>
+    )
     const agents = lignesAgents(v)
     const tickets = lignesTickets(v, enRoute(t))
     const retours = renvoyes(t)
@@ -649,6 +731,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           <Text color={SAISON[saison].accent}>{enseigne}</Text>
           <Text dimColor>{bilan}</Text>
+          {sinistre}
           {bandeau}
           <Box>{forge}{arbre}</Box>
           <Box justifyContent="center">{chateau}</Box>
@@ -670,6 +753,8 @@ export const register: Register = on => {
     const montee = t.demo === undefined ? reelle : { role: 'backend' as const, niveau: niveauDe(p.agents.backend.xp), quand: t.demo + 11 * TRONCON }
     const depuis = donnees.maintenant - (montee.quand ?? 0)
     const calques = [
+      ...(feu ? [{ source: incendie(vue), alt: 'Le village brûle' }] : []),
+      { source: vivant(), alt: 'Lave, feux et lumières' },
       { source: ambiance(saison, vue), alt: SAISON[saison].nom },
       { source: dorure(faites, restantes), alt: 'Chemin des tickets' },
       ...t.enCours.slice(0, 6).map(x => ({
@@ -677,13 +762,14 @@ export const register: Register = on => {
         alt: `Wagonnet ${x.cle}${x.legs[0]?.retour ? ', renvoyé' : ''}`,
       })),
       { source: auras(Object.fromEntries(Object.entries(p.agents).map(([role, a]) => [role, niveauDe(a.xp)])) as Record<Role, number>), alt: 'Auras' },
+      feu ? { source: dragonColere(sprites ?? {}, vue, compact), alt: 'Le dragon crache du feu sur le village' } : { source: dragonCalme(sprites ?? {}, vue), alt: 'Le dragon vole dans le ciel' },
     ].filter(c => c.source !== '')
     const [fond = '', ...tranches] = decor(sprites ?? {}, vue)
     const dessin = [
       <Svg source={cadrer(fond, vue)} alt="La vallée du village" />,
       ...[...tranches.map(source => ({ source, alt: ' ' })), ...calques].map(c => <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(c.source, vue)} alt={c.alt} /></Box>),
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p), vue)} alt={resume(v)} />
+        <Svg source={cadrer(vie(v, sprites ?? {}, largeur, p, suivi), vue)} alt={resume(v)} />
       </Box>,
       montee.role && montee.niveau !== undefined && depuis >= 0 && depuis < 5000 && (
         <Box position="absolute" top={0} left={0} right={0}><Svg source={cadrer(eclat(montee.role, montee.niveau), vue)} alt={`${ROLES[montee.role].nom}, niveau ${montee.niveau}`} /></Box>
@@ -695,13 +781,19 @@ export const register: Register = on => {
     const carte = (
       <Box position="relative" alignSelf="flex-start">
         {dessin}
+        {/* Sous les zones cliquables : la lueur ne prend pas le clic. Elle s'allume avec la zone du même groupe, sans repasser par le mod. */}
+        {NOMS_ROLES.map(role => (
+          <Box position="absolute" top={0} left={0} right={0} display="none" hover={{ scope: `lieu-${role}`, display: 'flex' }}>
+            <Svg source={cadrer(lueur(role), vue)} alt=" " />
+          </Box>
+        ))}
         <Box position="absolute" top={0} left={0} right={0} bottom={0} gap={0}>
           {colonnes(vue).map((c, i) => (
             <Box flexDirection="column" flexShrink={0} width={`${c.largeur}%`} height="100%" gap={0}>
               {c.zones.flatMap(z => [
                 <Box flexShrink={0} height={`${z.vide}%`} />,
                 <Button key={`zone-${z.role}-${i}`} plain label={`Ouvrir ${ROLES[z.role].nom}`} onPress={() => gestes.ouvrir(fenetreDe(z.role))}>
-                  <Box key={`survol-${z.role}-${i}`} hover={{ backgroundColor: '#8fc2ff33' }}>
+                  <Box key={`survol-${z.role}-${i}`} hover={{ scope: `lieu-${z.role}` }}>
                     <Svg source={zone(c.largeur, z.haut, vue)} alt={ROLES[z.role].nom} />
                   </Box>
                 </Button>,
@@ -736,9 +828,10 @@ export const register: Register = on => {
                   {parler}
                   <Button key="reduire" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE }).then(() => undefined)}>Réduire</Button>
                 </Box>
+                {sinistre}
                 {bandeau}
               </Box>
-            ))}
+            ), surCarte(part(44, 470), false))}
           </Box>
         </Box>
       )
@@ -755,6 +848,7 @@ export const register: Register = on => {
             <Button key="agrandir" onPress={() => $.ui.open({ id: PANNEAU, title: TITRE, placement: 'full' }).then(() => undefined)}>Plein écran</Button>
           </Box>
         </Box>
+        {sinistre}
         {bandeau}
         {carte}
         {compact && !f && occupes > 0 && auTravail(outils, v)}
