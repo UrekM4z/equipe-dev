@@ -74,9 +74,10 @@ export function decor(images: Record<string, string>, vue: Vue): string[] {
   return TRANCHES.map((nom, i) => image(nom, VALLEE.x + (i * VALLEE.l) / TRANCHES.length, VALLEE.l / TRANCHES.length + (i < TRANCHES.length - 1 ? 2 : 0)))
 }
 export const TRANCHES = ['vallee_1', 'vallee_2', 'vallee_3']
-/** La vallée floutée, à sa vraie place : ce qu'on voit à travers le verre. */
+/** La vallée floutée, à sa vraie place : ce qu'on voit à travers le verre. Rougie quand le village brûle (`incendie`). */
 export const flou = (images: Record<string, string>, plus = '') =>
-  `<image ${plus} href="data:image/webp;base64,${images['flou'] ?? ''}" x="${VALLEE.x}" y="0" width="${VALLEE.l}" height="${VALLEE.h}" preserveAspectRatio="none"/>`
+  `<g ${plus}><image href="data:image/webp;base64,${images['flou'] ?? ''}" x="${VALLEE.x}" y="0" width="${VALLEE.l}" height="${VALLEE.h}" preserveAspectRatio="none"/>` +
+  `${images['incendie'] ? `<rect x="${VALLEE.x}" width="${VALLEE.l}" height="${VALLEE.h}" fill="#7a2208" fill-opacity=".64"/>` : ''}</g>`
 /** Le reflet du verre de la maquette, puis son voile sombre. */
 export const REFLET = '<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/>'
 export const VOILE = 'fill="#0c1428" fill-opacity=".52"'

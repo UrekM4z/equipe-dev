@@ -43,7 +43,8 @@ function lave(): string {
   )
 }
 
-function feu([x, y, taille]: readonly [number, number, number], i: number): string {
+/** Un feu : trois flammes, sa lueur (`#g`) et ses étincelles. */
+export function feu([x, y, taille]: readonly [number, number, number], i: number): string {
   const h = 13 * taille
   const flamme = (l: number, haut: number, couleur: string, duree: number) =>
     `<path class="v langue" d="M${n(x - l)} ${n(y)}C${n(x - l * 1.3)} ${n(y - haut * 0.45)} ${n(x - l * 0.2)} ${n(y - haut * 0.55)} ${n(x)} ${n(y - haut)}C${n(x + l * 0.35)} ${n(y - haut * 0.6)} ${n(x + l * 1.3)} ${n(y - haut * 0.4)} ${n(x + l)} ${n(y)}Q${n(x)} ${n(y + l * 0.6)} ${n(x - l)} ${n(y)}Z" fill="${couleur}" style="${rythme(duree, i * 0.37)}"/>`
@@ -67,7 +68,7 @@ function lumieres(): string {
   return `<defs><radialGradient id="o"><stop offset="0" stop-color="#ffe08a" stop-opacity=".95"/><stop offset=".3" stop-color="#ffc14a" stop-opacity=".45"/><stop offset="1" stop-color="#ffb020" stop-opacity="0"/></radialGradient></defs>${lanternes.join('')}${lucioles.join('')}`
 }
 
-const STYLE =
+export const STYLE =
   '<style>.v{transform-box:fill-box;transform-origin:50% 50%;animation:0s ease-in-out infinite}' +
   '@keyframes derive{50%{transform:translateX(var(--x)) scaleX(1.25)}}.derive{animation-name:derive}' +
   '@keyframes bulle{0%,55%{transform:scale(0);opacity:1}85%{transform:scale(1.2);opacity:1}100%{transform:scale(1.8);opacity:0}}.bulle{animation-name:bulle}' +

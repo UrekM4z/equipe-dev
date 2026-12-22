@@ -117,7 +117,10 @@ export type Projet = {
   contexte?: { date: string; commit: string; fichiers: string[] }
 }
 
-export type TicketSource = { cle: string; titre: string; type: string; statut: string }
+/** `critique` : ce ticket met le feu au village. */
+export type TicketSource = { cle: string; titre: string; type: string; statut: string; critique?: boolean }
+/** alerte.json : l'alerte donnée à la main, et les tickets critiques qu'on a choisi d'ignorer. `demo` : départ de l'exemple, jamais écrit. */
+export type Alerte = { raison?: string; ignores: string[]; demo?: number }
 export type Verification = '' | 'ok' | 'echec' | 'encours'
 export type PullRequest = {
   n: number
@@ -146,6 +149,7 @@ declare module 'claude-code' {
       projet: Shaped<Projet>
       sources: Shaped<Sources>
       trafic: Shaped<Trafic>
+      alerte: Shaped<Alerte>
       profil: Shaped<Profil>
       eclat: Shaped<{ role?: Role; niveau?: number; quand?: number }>
     }
