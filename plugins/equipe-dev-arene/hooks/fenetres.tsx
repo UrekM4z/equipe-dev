@@ -3,13 +3,15 @@ import type { Elements } from 'claude-code'
 
 import type { Demande, Fenetre, Fils, Message, Onglet, Projet, Role, Sources, Tache, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
-import { BLEU, BORD, CLAIR, DOUX, FOND, LIGNE } from './couleurs'
+import { CLAIR, DOUX } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
 import type { Sujet } from './discussion'
+import { bord, panneau, portrait } from './verre'
+import type { Verre } from './verre'
 import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
-export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress' | 'Link'>
+export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress' | 'Link'> & { v: Verre }
 
 export type Gestes = {
   ouvrir: (f: Fenetre | undefined) => Promise<unknown>
@@ -34,11 +36,11 @@ const heure = (ms: number) => {
 
 /** Les pages de chaque personnage ; la première s'ouvre par défaut. */
 const ONGLETS: Record<Role, [Onglet, string][]> = {
-  lead: [['discussion', 'Discussion'], ['quetes', 'Quêtes'], ['veille', 'Veille'], ['projet', 'Projet']],
-  frontend: [['discussion', 'Discussion'], ['quetes', 'Confier un ticket']],
-  backend: [['discussion', 'Discussion'], ['quetes', 'Confier un ticket']],
-  testeur: [['tests', 'Tester'], ['discussion', 'Discussion']],
-  reviewer: [['prs', 'PR'], ['discussion', 'Discussion']],
+  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet']],
+  frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier']],
+  backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier']],
+  testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion']],
+  reviewer: [['prs', '🔎 PR'], ['discussion', '💬 Discussion']],
 }
 
 export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
@@ -55,19 +57,23 @@ export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
 const VUS = 2
 const EXTRAIT = 160
 
-function cadre({ Box, Text, Button }: Outils, titre: string, detail: string, g: Gestes, contenu: unknown) {
-  return (
-    <Box flexDirection="column" gap={0.5} padding={0.5} width="100%" borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
-      <Box justifyContent="space-between" gap={1}>
+function cadre(o: Outils, titre: string, detail: string, g: Gestes, contenu: unknown, role?: Role) {
+  const { Box, Text, Button } = o
+  return panneau(o, (
+    <Box flexDirection="column" gap={1}>
+      <Box justifyContent="space-between" alignItems="center" gap={1}>
         <Box gap={1} flexShrink={1} alignItems="center">
-          <Text color={CLAIR} weight="semibold">{titre}</Text>
-          <Text color={DOUX} size="footnote" wrap="truncate-end">{detail}</Text>
+          {portrait(o, role)}
+          <Box flexDirection="column" flexShrink={1}>
+            <Text color={CLAIR} weight="semibold">{titre}</Text>
+            <Text color={DOUX} size="footnote" maxLines={2}>{detail}</Text>
+          </Box>
         </Box>
         <Button key="fermer" onPress={() => g.ouvrir(undefined)}>✕</Button>
       </Box>
       {contenu as never}
     </Box>
-  )
+  ))
 }
 
 const MARQUES: Record<Tache['etat'], string> = { faite: '✅', encours: '▶', afaire: '○' }
@@ -90,21 +96,22 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
     if (f.onglet === 'projet') return pageProjet(o, d.projet)
     return discussion(o, f, d, g)
   }
-  return cadre(o, `${emoji} ${nom}`, detail, g, (
+  return cadre(o, o.v.images ? nom : `${emoji} ${nom}`, detail, g, (
     <Box flexDirection="column" gap={0.5}>
-      <Box gap={1} flexWrap="wrap">
+      <Box gap={0.5} flexWrap="wrap">
         {ONGLETS[f.role].map(([onglet, libelle]) => (
           <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [], tout: false })}>
             {onglet === 'veille' ? libelle + pastille : libelle}
           </Button>
         ))}
       </Box>
-      {page()}
+      <Box flexDirection="column" padding={1} {...bord(o.v.creux, o.v.bordDoux)}>{page()}</Box>
     </Box>
-  ))
+  ), f.role)
 }
 
-function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
+function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
+  const { Box, Text, Button, Input, Select, Progress } = o
   const sujets = sujetsDe(f.role, d.v, d.projet.passages)
   // Un agent lancé sans ticket peut en recevoir un ensuite : on le retrouve aussi par son identifiant.
   const sujet = f.sujet ? sujets.find(s => s.id === f.sujet || s.agentId === f.sujet) : sujets[0]
@@ -112,7 +119,7 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
     // Jamais de repli sur un autre sujet : le message partirait au mauvais endroit.
     return (
       <Box flexDirection="column" gap={0.5}>
-        {(d.fils[cleFil(f.role, f.sujet)] ?? []).slice(-VUS).map(m => bulle({ Box, Text }, m))}
+        {(d.fils[cleFil(f.role, f.sujet)] ?? []).slice(-VUS).map(m => bulle(o, m))}
         <Text color={DOUX}>Cette discussion est terminée.</Text>
         <Button key="autres-sujets" onPress={() => g.ouvrir(fenetreDe(f.role))}>Voir ses tickets</Button>
       </Box>
@@ -165,15 +172,16 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
           {f.tout ? 'Réduire' : anciens > 0 ? `Tout lire (${anciens} de plus)` : 'Tout lire'}
         </Button>
       )}
-      {montres.map(m => bulle({ Box, Text }, m, f.tout))}
+      {montres.map(m => bulle(o, m, f.tout))}
       {f.role !== 'lead' && <Text color={DOUX} size="footnote">{explication(f.role, sujet)}</Text>}
-      <Box gap={1} alignItems="flex-end">
+      <Box gap={1} alignItems="center">
         <Box flexGrow={1}>
           {/* La clé change après chaque message : le champ suivant est vide. */}
           <Input
             key={`message-${f.role}-${sujet.id}-${messages.filter(m => m.de === 'moi').length}`}
             placeholder={`Écris ${f.role === 'lead' ? 'au' : 'à :'} ${ROLES[f.role].nom}`}
-            submitLabel="envoyer" autoFocus
+            // Pas de `submitLabel` : l'app en ferait un second bouton Envoyer. Entrée envoie quand même.
+            autoFocus
             onInput={g.ecrire}
             onSubmit={texte => g.envoyer(f.role, sujet, texte) as never}
           />
@@ -184,12 +192,12 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
   )
 }
 
-function bulle({ Box, Text }: Pick<Outils, 'Box' | 'Text'>, m: Message, entier = false) {
+function bulle({ Box, Text, v }: Outils, m: Message, entier = false) {
   if (m.de === 'info') return <Text color="#fde68a" size="footnote">⚠ {m.texte}</Text>
   const moi = m.de === 'moi'
   return (
     <Box justifyContent={moi ? 'flex-end' : 'flex-start'}>
-      <Box flexDirection="column" flexShrink={1} paddingX={1} backgroundColor={moi ? BLEU : LIGNE}>
+      <Box flexDirection="column" flexShrink={1} paddingX={1} paddingY={0.5} {...(moi ? bord(v.bleu, v.bordBleu) : bord(v.ligne, v.bordDoux))}>
         <Text color={CLAIR} size="footnote">{entier ? m.texte : couper(m.texte, EXTRAIT)}</Text>
         <Text color={DOUX} size="caption">{moi ? 'Toi · ' : ''}{heure(m.heure)}</Text>
       </Box>
@@ -197,7 +205,7 @@ function bulle({ Box, Text }: Pick<Outils, 'Box' | 'Text'>, m: Message, entier =
   )
 }
 
-function pageVeille({ Box, Text, Button }: Outils, p: Projet, g: Gestes) {
+function pageVeille({ Box, Text, Button, v }: Outils, p: Projet, g: Gestes) {
   return (
     <Box flexDirection="column" gap={1}>
       <Box justifyContent="space-between" gap={1}>
@@ -206,7 +214,7 @@ function pageVeille({ Box, Text, Button }: Outils, p: Projet, g: Gestes) {
       </Box>
       {!p.veille && <Text color={DOUX} size="footnote">Elle démarre avec /equipe-dev:service, dans la session du Chef.</Text>}
       {p.veille?.sources.map(s => (
-        <Box justifyContent="space-between" gap={1} paddingX={1} backgroundColor={LIGNE}>
+        <Box justifyContent="space-between" gap={1} paddingX={1} paddingY={0.5} {...bord(v.ligne, v.bordDoux)}>
           <Text color={CLAIR}>{s.nom} · {s.etat}</Text>
           <Text color={DOUX}>{s.suivis} suivis</Text>
         </Box>
@@ -292,10 +300,11 @@ export function auTravail({ Box, Text, Progress }: Outils, v: Village) {
 }
 
 /** La liste des tickets, chaque ligne ouvre sa fiche. */
-export function listeTickets({ Box, Text, Button }: Outils, v: Village, g: Gestes, max: number) {
+export function listeTickets(o: Outils, v: Village, g: Gestes, max: number) {
+  const { Box, Text, Button } = o
   const lignes = lignesTickets(v)
-  return (
-    <Box flexDirection="column" gap={0.5} padding={1} width="100%" borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
+  return panneau(o, (
+    <Box flexDirection="column" gap={0.5}>
       <Text color={CLAIR} weight="semibold">Tickets en cours</Text>
       {lignes.length === 0 && <Text color={DOUX}>Aucun ticket en cours. Parle au Chef pour lancer une quête.</Text>}
       {lignes.length === 0 && (
@@ -303,7 +312,7 @@ export function listeTickets({ Box, Text, Button }: Outils, v: Village, g: Geste
       )}
       {lignes.slice(0, max).map(l => (
         <Button key={`ticket-${l.id}`} plain label={`${l.cle} ${l.titre}`} onPress={() => g.ouvrir(l.agentId ? fenetreDe(l.role, l.agentId) : { type: 'ticket', cle: l.id })}>
-          <Box key={`ligne-${l.id}`} justifyContent="space-between" gap={1} paddingX={1} backgroundColor={LIGNE} hover={{ backgroundColor: '#35507f' }}>
+          <Box key={`ligne-${l.id}`} justifyContent="space-between" gap={1} paddingX={1} paddingY={0.5} {...bord(o.v.ligne, o.v.bordDoux)} hover={{ backgroundColor: o.v.survol }}>
             <Text color={l.actif ? '#fde68a' : CLAIR} weight={l.actif ? 'semibold' : 'regular'} wrap="truncate-end">{l.cle} · {couper(l.titre, 32)}</Text>
             <Text color={DOUX} wrap="truncate-end">{l.ou} · {fraction(l)}</Text>
           </Box>
@@ -311,5 +320,5 @@ export function listeTickets({ Box, Text, Button }: Outils, v: Village, g: Geste
       ))}
       {lignes.length > max && <Text color={DOUX} size="footnote">+ {lignes.length - max} de plus</Text>}
     </Box>
-  )
+  ))
 }

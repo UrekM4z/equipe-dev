@@ -265,7 +265,7 @@ test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($,
     const ui = await monter($, colonnes)
     for (const z of zones) {
       await ui.press({ key: z.key })
-      expect(await textes(ui)).toContain(`${ROLES[z.role].emoji} ${ROLES[z.role].nom}`)
+      expect(await textes(ui)).toContain(`${ROLES[z.role].nom}\n${ROLES[z.role].lieu} ·`)
       expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
     }
     await ui.press({ key: 'fermer' })
@@ -596,4 +596,14 @@ test('règles : réglages, réponses, commandes', () => {
   expect(prsVisibles(s, [], false)).toMatchObject({ visibles: [{ n: 57 }], masquees: 1 })
   expect(prsVisibles(s, [{ cle: 'A', titre: '', etat: '', ordre: 0, branche: 'b' }], false).visibles.length).toBe(2)
   expect(lireCache('{"date":1}')).toBeUndefined()
+})
+
+test('un seul bouton Envoyer : le champ n’en demande pas un second à l’app', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($, 140)
+  await ui.press({ key: 'parler-au-chef' })
+  expect((await ui.find({ type: 'Input' }))?.props.submitLabel).toBeUndefined()
+  expect((await textes(ui)).split('Envoyer').length - 1).toBe(1)
+  await ui.unmount()
 })

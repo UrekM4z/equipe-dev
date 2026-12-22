@@ -1,6 +1,2 @@
-export const FOND = '#131d34'
-export const LIGNE = '#22304f'
-export const BLEU = '#2f5fa0'
-export const BORD = '#5b6f96'
 export const CLAIR = '#eef4ff'
 export const DOUX = '#b4c3de'

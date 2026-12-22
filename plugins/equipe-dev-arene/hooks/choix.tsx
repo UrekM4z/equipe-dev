@@ -1,22 +1,23 @@
 // Les pages où l'on choisit des tickets ou des PR, et la confirmation avant tout envoi.
 import type { Demande, Fenetre, PullRequest, Verification } from '../types'
 import type { Donnees, Gestes, Outils } from './fenetres'
-import { BLEU, CLAIR, DOUX, LIGNE } from './couleurs'
+import { CLAIR, DOUX } from './couleurs'
 import { ilYA } from './discussion'
 import { ROLES, couper } from './etat'
 import { apercu, basculer, essai, occupe, prsVisibles, quete, relecture, validation } from './sources'
+import { bord } from './verre'
 
 type FenetreAgent = Extract<Fenetre, { type: 'agent' }>
 const MAX = 4
 
 const CI: Record<Verification, string> = { '': '', ok: ' · CI ✅', echec: ' · CI ❌', encours: ' · CI ⏳' }
 
-export function confirmation({ Box, Text, Button }: Outils, f: Fenetre & { demande: Demande }, g: Gestes) {
+export function confirmation({ Box, Text, Button, v }: Outils, f: Fenetre & { demande: Demande }, g: Gestes) {
   const { demande, ...sans } = f
   return (
     <Box flexDirection="column" gap={0.5}>
       <Text color={CLAIR} weight="semibold">{demande.titre}</Text>
-      <Box paddingX={1} backgroundColor={LIGNE}><Text color={CLAIR}>{apercu(demande.envoi)}</Text></Box>
+      <Box paddingX={1} paddingY={0.5} {...bord(v.ligne, v.bordDoux)}><Text color={CLAIR}>{apercu(demande.envoi)}</Text></Box>
       <Text color={DOUX} size="footnote">Envoyé dans la conversation principale, après le tour en cours s’il y en a un.</Text>
       <Box gap={1} justifyContent="flex-end">
         <Button key="annuler" onPress={() => g.changer(sans as Fenetre)}>Annuler</Button>
@@ -41,10 +42,10 @@ function fraicheur({ Box, Text, Button }: Outils, d: Donnees, etat: string, g: G
   )
 }
 
-function ligne({ Box, Text, Button }: Outils, id: string, titre: string, detail: string, coche: boolean, choisir: () => Promise<unknown>) {
+function ligne({ Box, Text, Button, v }: Outils, id: string, titre: string, detail: string, coche: boolean, choisir: () => Promise<unknown>) {
   return (
     <Button key={`choix-${id}`} plain label={`${coche ? 'Décocher' : 'Cocher'} ${id}`} onPress={choisir}>
-      <Box key={`choix-ligne-${id}`} flexDirection="column" paddingX={1} backgroundColor={coche ? BLEU : LIGNE} hover={{ backgroundColor: '#35507f' }}>
+      <Box key={`choix-ligne-${id}`} flexDirection="column" paddingX={1} paddingY={0.5} {...(coche ? bord(v.bleu, v.bordBleu) : bord(v.ligne, v.bordDoux))} hover={{ backgroundColor: v.survol }}>
         <Text color={CLAIR} wrap="truncate-end">{coche ? '☑' : '☐'} {id} · {couper(titre, 60)}</Text>
         <Text color={DOUX} size="footnote" wrap="truncate-end">{detail}</Text>
       </Box>
@@ -88,7 +89,7 @@ export function pageQuetes(o: Outils, f: FenetreAgent, d: Donnees, g: Gestes) {
         <Text color={DOUX} size="footnote" wrap="truncate-end">{t.cle} · {couper(t.titre, 36)} : {t.raison}</Text>
       ))}
       {libres.length > 0 && (
-        <Input key={`consigne-${f.role}`} placeholder="Consigne (facultatif)" submitLabel="continuer" onInput={g.ecrire} onSubmit={texte => {
+        <Input key={`consigne-${f.role}`} placeholder="Consigne (facultatif)" onInput={g.ecrire} onSubmit={texte => {
           g.ecrire(texte)
           return lancer() as never
         }} />

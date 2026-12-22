@@ -15,6 +15,7 @@ import { auTravail, fenetre, fenetreDe, listeTickets } from './fenetres'
 import type { Gestes } from './fenetres'
 import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, urlJira } from './sources'
 import type { Reglages } from './sources'
+import { habiller } from './verre'
 
 const PANNEAU = 'village'
 const TITRE = "Village de l'équipe"
@@ -26,7 +27,7 @@ const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}
 const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
 const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SOURCES_VIDES, { shape: 'sources-1' })
 
-const IMAGES = ['vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
+const IMAGES = ['flou', 'vallee', ...Object.values(ROLES).flatMap(r => [r.sprite, `${r.sprite}_anim`])]
 let images: Promise<Record<string, string>> | undefined
 const chargerImages = ($: EngineInterface) =>
   (images ??= Promise.all(
@@ -456,7 +457,8 @@ export const register: Register = on => {
     const v: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
     const donnees = { v, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), maintenant: await $.clock.now() }
-    const outils = $.ui.resolve(e)
+    const sprites = e.surface === 'terminal' ? undefined : await chargerImages($)
+    const outils = habiller($.ui.resolve(e), sprites)
     const gestes: Gestes = {
       ouvrir: (suivante: Fenetre | undefined) => {
         brouillon = ''
@@ -517,14 +519,14 @@ export const register: Register = on => {
       )
     }
 
-    const { Box, Text, Svg, Button } = $.ui.resolve(e)
-    const sprites = await chargerImages($)
+    const { Box, Text, Svg } = $.ui.resolve(e)
+    const { Button } = outils
     const largeur = e.props.bodyColumns * PX_COLONNE
     const compact = estCompact(largeur)
     const dessin = [
-      <Svg source={decor(sprites.vallee ?? '')} alt="La vallée du village" />,
+      <Svg source={decor(sprites?.vallee ?? '')} alt="La vallée du village" />,
       <Box position="absolute" top={0} left={0} right={0}>
-        <Svg source={vie(v, sprites, largeur)} alt={resume(v)} />
+        <Svg source={vie(v, sprites ?? {}, largeur)} alt={resume(v)} />
       </Box>,
     ]
     if (e.props.placement === 'widget') return <Box position="relative">{dessin}</Box>
