@@ -7,14 +7,14 @@ import { ROLES, couper } from './etat'
 import { apercu, basculer, essai, occupe, prsVisibles, quete, relecture, validation } from './sources'
 
 type FenetreAgent = Extract<Fenetre, { type: 'agent' }>
-const MAX = 8
+const MAX = 4
 
 const CI: Record<Verification, string> = { '': '', ok: ' · CI ✅', echec: ' · CI ❌', encours: ' · CI ⏳' }
 
 export function confirmation({ Box, Text, Button }: Outils, f: Fenetre & { demande: Demande }, g: Gestes) {
   const { demande, ...sans } = f
   return (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       <Text color={CLAIR} weight="semibold">{demande.titre}</Text>
       <Box paddingX={1} backgroundColor={LIGNE}><Text color={CLAIR}>{apercu(demande.envoi)}</Text></Box>
       <Text color={DOUX} size="footnote">Envoyé dans la conversation principale, après le tour en cours s’il y en a un.</Text>
@@ -67,7 +67,7 @@ export function pageQuetes(o: Outils, f: FenetreAgent, d: Donnees, g: Gestes) {
   const plans = f.role === 'lead' ? d.v.tickets.filter(t => t.etat === 'a-valider') : []
   const qui = f.role === 'lead' ? 'à l’équipe' : `au ${ROLES[f.role].nom} seul`
   return (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       {plans.length > 0 && <Text color={CLAIR} weight="semibold">Plans à valider</Text>}
       {plans.map(t => (
         <Box justifyContent="space-between" gap={1}>
@@ -133,7 +133,7 @@ export function pagePrs(o: Outils, f: FenetreAgent, d: Donnees, g: Gestes) {
   const { visibles, masquees: n } = prsVisibles(d.sources, d.v.tickets, f.toutes ?? d.projet.autres)
   const coches = (f.coches ?? []).filter(c => visibles.some(p => `#${p.n}` === c))
   return (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       <Text color={CLAIR} weight="semibold">PR à inspecter</Text>
       {fraicheur(o, d, d.sources.prs.etat, g)}
       {visibles.length === 0 && !d.sources.enCours && d.sources.prs.etat === '' && <Text color={DOUX}>Aucune PR ouverte à montrer.</Text>}
@@ -165,7 +165,7 @@ export function pageTests(o: Outils, f: FenetreAgent, d: Donnees, g: Gestes) {
     ...visibles.map(p => ({ id: `#${p.n}`, titre: p.titre })),
   ]
   return (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       <Box justifyContent="space-between" gap={1}>
         <Text color={CLAIR} weight="semibold">À tester</Text>
         <Button key="tester-tout" onPress={() => g.demander(f, () => demandeEssai('tout'))}>🧪 Toute la suite</Button>

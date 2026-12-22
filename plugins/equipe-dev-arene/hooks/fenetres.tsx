@@ -34,11 +34,11 @@ const heure = (ms: number) => {
 
 /** Les pages de chaque personnage ; la première s'ouvre par défaut. */
 const ONGLETS: Record<Role, [Onglet, string][]> = {
-  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet']],
-  frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier un ticket']],
-  backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier un ticket']],
-  testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion']],
-  reviewer: [['prs', '🔎 PR'], ['discussion', '💬 Discussion']],
+  lead: [['discussion', 'Discussion'], ['quetes', 'Quêtes'], ['veille', 'Veille'], ['projet', 'Projet']],
+  frontend: [['discussion', 'Discussion'], ['quetes', 'Confier un ticket']],
+  backend: [['discussion', 'Discussion'], ['quetes', 'Confier un ticket']],
+  testeur: [['tests', 'Tester'], ['discussion', 'Discussion']],
+  reviewer: [['prs', 'PR'], ['discussion', 'Discussion']],
 }
 
 export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
@@ -47,32 +47,21 @@ export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
 
 export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; maintenant: number }
 
-/** `surCarte` : la fenêtre cache une partie de la carte, elle porte alors de quoi aller chez chaque personnage. */
-export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes, surCarte = false) {
-  const contenu = f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
-  if (!surCarte) return contenu
-  const { Box, Button } = o
-  return (
-    <Box flexDirection="column" gap={0.5} width="100%">
-      <Box gap={0.5} flexWrap="wrap" padding={0.5} borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
-        {(Object.keys(ROLES) as Role[]).map(r => (
-          <Button key={`aller-${r}`} variant={f.type === 'agent' && f.role === r ? 'primary' : 'secondary'} onPress={() => g.ouvrir(fenetreDe(r))}>
-            {`${ROLES[r].emoji} ${ROLES[r].nom}`}
-          </Button>
-        ))}
-      </Box>
-      {contenu}
-    </Box>
-  )
+export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
+  return f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
 }
+
+/** Une fenêtre ne défile pas seule dans l'app : elle ne montre que la fin de la discussion, raccourcie. */
+const VUS = 2
+const EXTRAIT = 160
 
 function cadre({ Box, Text, Button }: Outils, titre: string, detail: string, g: Gestes, contenu: unknown) {
   return (
-    <Box flexDirection="column" gap={1} padding={1} width="100%" borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
+    <Box flexDirection="column" gap={0.5} padding={0.5} width="100%" borderStyle="round" borderColor={BORD} backgroundColor={FOND}>
       <Box justifyContent="space-between" gap={1}>
-        <Box flexDirection="column" flexShrink={1}>
+        <Box gap={1} flexShrink={1} alignItems="center">
           <Text color={CLAIR} weight="semibold">{titre}</Text>
-          <Text color={DOUX} size="footnote">{detail}</Text>
+          <Text color={DOUX} size="footnote" wrap="truncate-end">{detail}</Text>
         </Box>
         <Button key="fermer" onPress={() => g.ouvrir(undefined)}>✕</Button>
       </Box>
@@ -102,10 +91,10 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
     return discussion(o, f, d, g)
   }
   return cadre(o, `${emoji} ${nom}`, detail, g, (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       <Box gap={1} flexWrap="wrap">
         {ONGLETS[f.role].map(([onglet, libelle]) => (
-          <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [] })}>
+          <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [], tout: false })}>
             {onglet === 'veille' ? libelle + pastille : libelle}
           </Button>
         ))}
@@ -122,8 +111,8 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
   if (!sujet && f.sujet) {
     // Jamais de repli sur un autre sujet : le message partirait au mauvais endroit.
     return (
-      <Box flexDirection="column" gap={1}>
-        {(d.fils[cleFil(f.role, f.sujet)] ?? []).slice(-6).map(m => bulle({ Box, Text }, m))}
+      <Box flexDirection="column" gap={0.5}>
+        {(d.fils[cleFil(f.role, f.sujet)] ?? []).slice(-VUS).map(m => bulle({ Box, Text }, m))}
         <Text color={DOUX}>Cette discussion est terminée.</Text>
         <Button key="autres-sujets" onPress={() => g.ouvrir(fenetreDe(f.role))}>Voir ses tickets</Button>
       </Box>
@@ -131,7 +120,7 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
   }
   if (!sujet) {
     return (
-      <Box flexDirection="column" gap={1}>
+      <Box flexDirection="column" gap={0.5}>
         <Text color={DOUX}>{ROLES[f.role].nom} n’a encore aucun ticket. C’est le Chef qui distribue le travail.</Text>
         <Button key="vers-chef" onPress={() => g.ouvrir(fenetreDe('lead'))}>💬 Parler au Chef</Button>
       </Box>
@@ -140,9 +129,12 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
   const choisir = (id: string) => g.ouvrir({ ...f, sujet: id })
   const actif = sujet.agentId ? d.v.actifs[sujet.agentId] : undefined
   const messages = d.fils[cleFil(f.role, sujet.id)] ?? []
+  const montres = messages.slice(f.tout ? -20 : -VUS)
+  const anciens = messages.length - montres.length
+  const longs = montres.some(m => m.texte.length > EXTRAIT)
   const compte = actif && compter(actif.taches)
   return (
-    <Box flexDirection="column" gap={1}>
+    <Box flexDirection="column" gap={0.5}>
       {f.role === 'lead' && sujets.length > 1 && (
         <Select
           key="sujet" label="Sujet" value={sujet.id} onSelect={id => void choisir(id)}
@@ -161,15 +153,20 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
       {actif && compte && compte.total > 0 && (
         <Box flexDirection="column">
           <Progress label="Tâches" value={compte.faites} max={compte.total} valueText={fraction(compte)} color={ROLES[f.role].couleur} />
-          {actif.taches.slice(0, 6).map(t => (
+          {actif.taches.slice(0, 4).map(t => (
             <Text color={t.etat === 'encours' ? CLAIR : DOUX} size="footnote">{MARQUES[t.etat]} {couper(t.libelle, 70)}</Text>
           ))}
-          {actif.taches.length > 6 && <Text color={DOUX} size="footnote">+ {actif.taches.length - 6} de plus</Text>}
+          {actif.taches.length > 4 && <Text color={DOUX} size="footnote">+ {actif.taches.length - 4} de plus</Text>}
         </Box>
       )}
       {messages.length === 0 && <Text color={DOUX} size="footnote">Aucun message pour l’instant.</Text>}
-      {messages.slice(-6).map(m => bulle({ Box, Text }, m))}
-      <Text color={DOUX} size="footnote">{explication(f.role, sujet)}</Text>
+      {messages.length > 0 && (f.tout || anciens > 0 || longs) && (
+        <Button key="tout-lire" dimColor onPress={() => g.changer({ ...f, tout: !f.tout })}>
+          {f.tout ? 'Réduire' : anciens > 0 ? `Tout lire (${anciens} de plus)` : 'Tout lire'}
+        </Button>
+      )}
+      {montres.map(m => bulle({ Box, Text }, m, f.tout))}
+      {f.role !== 'lead' && <Text color={DOUX} size="footnote">{explication(f.role, sujet)}</Text>}
       <Box gap={1} alignItems="flex-end">
         <Box flexGrow={1}>
           {/* La clé change après chaque message : le champ suivant est vide. */}
@@ -187,13 +184,13 @@ function discussion({ Box, Text, Button, Input, Select, Progress }: Outils, f: E
   )
 }
 
-function bulle({ Box, Text }: Pick<Outils, 'Box' | 'Text'>, m: Message) {
+function bulle({ Box, Text }: Pick<Outils, 'Box' | 'Text'>, m: Message, entier = false) {
   if (m.de === 'info') return <Text color="#fde68a" size="footnote">⚠ {m.texte}</Text>
   const moi = m.de === 'moi'
   return (
     <Box justifyContent={moi ? 'flex-end' : 'flex-start'}>
       <Box flexDirection="column" flexShrink={1} paddingX={1} backgroundColor={moi ? BLEU : LIGNE}>
-        <Text color={CLAIR}>{m.texte.length > 600 ? `${m.texte.slice(0, 600)}…` : m.texte}</Text>
+        <Text color={CLAIR} size="footnote">{entier ? m.texte : couper(m.texte, EXTRAIT)}</Text>
         <Text color={DOUX} size="caption">{moi ? 'Toi · ' : ''}{heure(m.heure)}</Text>
       </Box>
     </Box>

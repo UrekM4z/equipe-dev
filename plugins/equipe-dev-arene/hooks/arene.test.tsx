@@ -268,10 +268,6 @@ test('on passe d’un bâtiment à l’autre sans fermer la fenêtre', async ($,
       expect(await textes(ui)).toContain(`${ROLES[z.role].emoji} ${ROLES[z.role].nom}`)
       expect((await ui.findAll({ type: 'Button', key: 'fermer' })).length).toBe(1)
     }
-    if (colonnes === 140) {
-      await ui.press({ key: 'aller-frontend' })
-      expect(await textes(ui)).toContain('🔥 Forgeron')
-    }
     await ui.press({ key: 'fermer' })
     await ui.unmount()
   }
@@ -312,6 +308,27 @@ test('parler au Chef : le message part une fois, sa réponse revient dans le fil
   expect(vu.split('Où en est-on ?').length).toBe(2)
   // La conversation générale n'est pas gardée d'une session à l'autre.
   expect(JSON.stringify(m.garde)).not.toContain('Où en est-on')
+  await ui.unmount()
+})
+
+test('une longue discussion reste courte, et se lit en entier à la demande', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  for (const i of [1, 2, 3]) {
+    await $.turn.start({ text: `question ${i}`, turnId: `t${i}` } as never)
+    await $.turn.complete({ turnId: `t${i}`, answer: `réponse ${i} ${'mot '.repeat(200)}FIN${i}`, reason: 'answer', isAborted: false, durationMs: 1 } as never)
+  }
+  const ui = await monter($, 140)
+  await ui.press({ key: 'parler-au-chef' })
+  const court = await textes(ui)
+  expect(court).toContain('réponse 3')
+  expect(court).not.toContain('FIN3')
+  expect(court).not.toContain('question 2')
+  await ui.press({ key: 'tout-lire' })
+  expect(await textes(ui)).toContain('FIN3')
+  expect(await textes(ui)).toContain('question 1')
+  await ui.press({ key: 'tout-lire' })
+  expect(await textes(ui)).toBe(court)
   await ui.unmount()
 })
 
@@ -502,7 +519,7 @@ test('faire relire et tester une PR ; celles des autres restent masquées par d�
   await ui.unmount()
 })
 
-test('au-delà de huit tickets, un bouton montre les autres', async ($, on) => {
+test('au-delà de quatre tickets, un bouton montre les autres', async ($, on) => {
   const m = mondeRelie(on)
   m.reponse.corps = JSON.stringify({ issues: Array.from({ length: 13 }, (_, i) => ({ key: `VIL-${i + 60}`, fields: { summary: 'T' } })) })
   await $.session.start(DEMARRAGE)
