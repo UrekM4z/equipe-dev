@@ -105,6 +105,12 @@ export function lirePrs(json: string): PullRequest[] | undefined {
     }))
 }
 
+/** Marque les PR où la relecture de l'utilisateur est demandée, et ajoute celles qui manquent à la liste, limitée aux plus récentes. */
+export function marquerDemandees(prs: readonly PullRequest[], demandees: readonly PullRequest[]): PullRequest[] {
+  const numeros = new Set(demandees.map(p => p.n))
+  return [...demandees.map(p => ({ ...p, demandee: true })), ...prs.filter(p => !numeros.has(p.n))]
+}
+
 /** Un cache d'une autre forme est ignoré. */
 export function lireCache(json: string): Sources | undefined {
   const c = objet(analyser(json))
@@ -112,11 +118,12 @@ export function lireCache(json: string): Sources | undefined {
   return { ...SOURCES_VIDES, ...(c as Partial<Sources>), enCours: false }
 }
 
-/** Les PR à montrer : les siennes et celles de l'équipe d'abord ; celles des autres selon le réglage. */
+/** Les PR à montrer : celles où sa relecture est demandée, puis les siennes et celles de l'équipe ; celles des autres selon le réglage. */
 export function prsVisibles(s: Sources, tickets: readonly Ticket[], autres: boolean): { visibles: PullRequest[]; masquees: number } {
   const deLEquipe = (p: PullRequest) => p.auteur === s.moi || tickets.some(t => t.pr === p.n || (!!t.branche && t.branche === p.branche))
-  const nous = s.prs.liste.filter(deLEquipe)
-  const eux = s.prs.liste.filter(p => !deLEquipe(p))
+  const demandees = s.prs.liste.filter(p => p.demandee)
+  const nous = [...demandees, ...s.prs.liste.filter(p => !p.demandee && deLEquipe(p))]
+  const eux = s.prs.liste.filter(p => !p.demandee && !deLEquipe(p))
   return autres ? { visibles: [...nous, ...eux], masquees: 0 } : { visibles: nous, masquees: eux.length }
 }
 
