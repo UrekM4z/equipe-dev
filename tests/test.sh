@@ -120,6 +120,14 @@ jq '.github.relire_autres = false' .claude/arene.json > "$T/conf" && cp "$T/conf
 echo '[{"number":21,"title":"externe","user":{"login":"x"},"updated_at":"1","draft":false,"head":{"ref":"autre"}},{"number":9,"title":"la notre","user":{"login":"x"},"updated_at":"3","draft":true,"head":{"ref":"equipe/ABC-6-suite"}}]' > "$T/prs"
 S=$(v 1); contient "relire_autres=false : PR de l'équipe toujours suivie" "PR #9 de l'équipe" "$S"; contient "relire_autres=false : PR d'un autre ignorée" "VEILLE 1 " "$S"
 
+# Claude Code n'arme le moniteur que si le skill porte son nom complet, <plugin>:<skill> : la forme courte ne démarre rien et ne dit rien.
+Q=$(jq -r '.[] | select(.name == "veille") | .when' "$P/monitors/monitors.json")
+oui "la veille démarre avec le nom complet du skill" "on-skill-invoke:$(jq -r .name "$P/.claude-plugin/plugin.json"):service" "$Q"
+oui "ce skill existe" oui "$([ -f "$P/skills/${Q##*:}/SKILL.md" ] && echo oui || echo non)"
+contient "diagnostic : veille active" "✓ veille" "$("$P/bin/equipe-diagnostic" 2>&1)"
+touch -t 202001010000 "$EQUIPE_ARENE/projets/o_r/veille.json"
+contient "diagnostic : veille arrêtée" "! veille : ne tourne pas" "$("$P/bin/equipe-diagnostic" 2>&1)"
+
 echo "— Diagnostic et modèle"
 contient "diagnostic du projet" "issues GitHub (label equipe-dev)" "$("$P/bin/equipe-diagnostic" 2>&1)"
 cp "$P/modeles/arene.json" .claude/arene.json

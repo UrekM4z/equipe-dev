@@ -12,7 +12,9 @@ Prise de service du Chef.
    (et le connecteur `atlassian` si la source est Jira).
    Puis `equipe-ticket liste` : un ticket `encours` sans agent qui tourne vient d'une session coupée. Regarde son worktree (`git status`, `git log`) et relance l'agent là où il en était.
 3. Fais une ronde complète maintenant (`/equipe-dev:ronde`), car la veille ne signale que ce qui change après son démarrage.
-4. Réponds en une ligne : « 🔭 En service · veille toutes les 2 min · <n> tickets en cours ». Ensuite, ne parle que s'il y a du nouveau
+4. Vérifie que la veille tourne vraiment : relance `equipe-diagnostic` et lis la ligne `veille`. Si elle dit que la veille ne tourne pas, ne l'annonce pas :
+   dis-le à l'utilisateur et passe au repli ci-dessous.
+5. Réponds en une ligne : « 🔭 En service · veille toutes les 2 min · <n> tickets en cours ». Ensuite, ne parle que s'il y a du nouveau
    ou si l'utilisateur t'écrit.
 
 Si le moniteur n'a pas démarré (Claude Code trop ancien, mode `-p`) : repli sur `/loop 15m /equipe-dev:ronde`, en prévenant que ce mode consomme des tokens à chaque passage.
