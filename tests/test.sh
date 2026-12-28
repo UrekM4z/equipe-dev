@@ -61,6 +61,48 @@ contient "clé invalide refusée" "invalide" "$(et ajouter ../x t)"
 contient "PR notée après coup" "PR #12" "$(et pr ABC-3 "#12")"
 oui "PR enregistrée" 12 "$(val ABC-3 pr)"
 
+echo "— Questions groupées et circuit court"
+export EQUIPE_ARENE="$T/arene2"
+contient "un ticket avec question attend, sans la réclamer tout de suite" "PROCHAIN=" "$(et ajouter Q-1 "Un" --question "CSV ou PDF ?" --question 'Et $(touch pirate) ?')"
+oui "ajouter n'affiche pas A_POSER" "" "$(et ajouter Q-2 "Deux" --question "Quel titre ?" | grep A_POSER)"
+et ajouter Q-3 "Trois" >/dev/null; et ajouter Q-4 "Quatre" >/dev/null; et ouvrir Q-3 >/dev/null
+S=$(et question Q-3 "Quelle page ?"); contient "la question libère la place" "PROCHAIN=Q-4" "$S"
+oui "ticket de côté, worktree gardé" "suspendu oui" "$(val Q-3 etat) $([ -d "$W/Q-3" ] && echo oui)"
+et ouvrir Q-4 >/dev/null
+oui "rien à poser tant qu'un ticket avance" "" "$(et suivant | grep A_POSER)"
+echo x > "$W/Q-4/x.txt"; git -C "$W/Q-4" add . && git -C "$W/Q-4" commit -qm x
+contient "tout est posé quand plus rien n'avance" "A_POSER=3" "$(et livrer Q-4)"
+S=$(et questions); oui "toutes les questions ensemble" 4 "$(printf '%s\n' "$S" | grep -c '  ? ')"
+contient "question gardée telle quelle" 'Et $(touch pirate) ?' "$S"; oui "question hostile inoffensive" non "$([ -e pirate ] && echo oui || echo non)"
+contient "pas de validation sans réponse" "question sans réponse" "$(et valider Q-1)"
+contient "pas de reprise sans réponse" "question sans réponse" "$(et reprendre Q-3)"
+contient "répondre relance le ticket commencé" "PROCHAIN=Q-3" "$(et repondre Q-3 "L'accueil")"
+oui "question et réponse gardées pour l'agent" "Quelle page ? L'accueil" "$(val Q-3 'reponses[0] | "\(.questions[0]) \(.reponse)"')"
+et repondre Q-1 "CSV" >/dev/null; oui "répondre ne vaut pas validation du plan" a-valider "$(val Q-1 etat)"
+contient "puis le plan se valide" "PROCHAIN=" "$(et valider Q-1)"; oui "plan validé" attente "$(val Q-1 etat)"
+contient "question vide refusée" "vide" "$(et question Q-3 "  ")"
+contient "répondre sans question refusé" "pas de question" "$(et repondre Q-3 oui)"
+et ajouter Q-5 "Pause" >/dev/null; et ouvrir Q-3 >/dev/null; et suspendre Q-3 >/dev/null
+oui "une simple pause n'est pas une question" "" "$(et questions | grep Q-3)"
+
+court() { et ajouter "$1" "Petit" --court >/dev/null; et ouvrir "$1"; }
+change() { mkdir -p "$(dirname "$W/$1/$2")"; seq "$3" > "$W/$1/$2"; git -C "$W/$1" add . && git -C "$W/$1" commit -qm c; }
+contient "le circuit est annoncé à l'ouverture" "CIRCUIT=court" "$(court C-1)"
+contient "rien de commité : pas de circuit court" "aucun changement" "$(et livrer C-1)"
+change C-1 api/libelle.txt 3; oui "petit changement : circuit court" "CIRCUIT=court" "$(et controler C-1)"
+contient "et livraison directe" "C-1 livré" "$(et livrer C-1)"
+court C-2 >/dev/null; change C-2 api/gros.txt 81
+contient "trop gros : livraison refusée même sans contrôle" "dépasse le circuit court (81 lignes" "$(et livrer C-2)"
+contient "trop gros : circuit normal" "CIRCUIT=normal (81 lignes" "$(et controler C-2)"
+contient "le circuit normal est retenu" "CIRCUIT=normal" "$(et ouvrir C-2)"; et livrer C-2 >/dev/null
+court C-3 >/dev/null; change C-3 "db/Migrations/1 é.txt" 1; contient "fichier sensible : circuit normal" "fichier sensible : db/Migrations/1 é.txt" "$(et controler C-3)"; et livrer C-3 >/dev/null
+court C-4 >/dev/null; for i in 1 2 3 4 5 6; do change C-4 "api/f$i.txt" 1; done; contient "trop de fichiers : circuit normal" "6 fichiers" "$(et controler C-4)"; et livrer C-4 >/dev/null
+contient "un ticket normal reste normal" "CIRCUIT=normal" "$(et ouvrir Q-1)"
+contient "pas de circuit court avec une question" "circuit normal" "$(et ajouter C-5 "Petit" --court --question "Quoi ?")"
+jq '.regles.circuit_court = false' .claude/arene.json > "$T/conf"; cp .claude/arene.json "$T/avant"; cp "$T/conf" .claude/arene.json
+contient "circuit court désactivable" "désactivé" "$(et ajouter C-6 "Petit" --court)"; oui "et non retenu" null "$(val C-6 court)"
+cp "$T/avant" .claude/arene.json; export EQUIPE_ARENE="$T/arene"
+
 echo "— Reprise depuis une autre machine"
 git push -q origin main:refs/heads/equipe/ABC-6-suite; et ajouter ABC-6 "suite" >/dev/null
 contient "branche distante retrouvée" "autre machine" "$(et ouvrir ABC-6)"

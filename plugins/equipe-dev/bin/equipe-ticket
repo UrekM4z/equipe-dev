@@ -5,9 +5,14 @@ set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/../scripts" && pwd)/commun.sh"
 
 aide() { cat <<'AIDE'
-equipe-ticket ajouter <clé> "<titre>" [--fichiers a,b/] [--apres <clé>] [--a-valider]
+equipe-ticket ajouter <clé> "<titre>" [--fichiers a,b/] [--apres <clé>] [--a-valider] [--question "<texte>"]… [--court]
 equipe-ticket valider <clé>            le plan est accepté : le ticket passe en attente
-equipe-ticket suivant                  tickets qui peuvent démarrer maintenant
+equipe-ticket question <clé> "<texte>"  met le ticket de côté avec sa question et libère la place
+equipe-ticket repondre <clé> "<texte>"  note la réponse à toutes ses questions ; un ticket déjà commencé repart
+equipe-ticket questions                tout ce qui attend l'utilisateur : questions et plans à valider
+equipe-ticket controler <clé>          circuit court : vérifie que le changement est resté petit et sans risque
+equipe-ticket normal <clé>             fait repasser le ticket en circuit normal
+equipe-ticket suivant                  tickets qui peuvent démarrer maintenant (A_POSER : c'est le moment de poser les questions)
 equipe-ticket ouvrir <clé>             crée (ou retrouve) le worktree et démarre le ticket
 equipe-ticket livrer <clé> [--pr <n>]  travail terminé : libère la place, affiche la suite
 equipe-ticket pr <clé> <n>             note la PR ouverte pour ce ticket
@@ -47,6 +52,7 @@ lire()  { jq -r --arg k "${CLE:-}" --arg jour "$(date +%F)" "$@" "$REG"; }
 ecrire() { jq --arg k "${CLE:-}" --arg jour "$(date +%F)" "$@" "$REG" > "$REG.$$" && mv "$REG.$$" "$REG" || mourir "écriture de la file impossible"; }
 champ() { lire ".tickets[\$k].$1 // empty"; }
 exige() { [ -n "$(champ etat)" ] || mourir "ticket $CLE inconnu (voir : equipe-ticket liste)"; }
+sans_question() { [ "$(lire '(.tickets[$k].questions // []) | length')" = 0 ] || mourir "$CLE a une question sans réponse : equipe-ticket repondre $CLE \"<réponse>\""; }
 cle_valide() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || mourir "clé de ticket invalide : $1"; }
 
 # Une ligne JSON par ticket en attente : {cle, raison} (raison vide = peut démarrer)
@@ -68,7 +74,31 @@ analyse() {
 # N'affiche que ce qui tient dans les places libres.
 suivant() {
   local n; n=$(analyse | jq -r 'select(.raison == "") | .cle' | head -n 1)
-  if [ -n "$n" ]; then echo "PROCHAIN=$n"; else echo "PROCHAIN="; analyse | jq -r '"\(.cle) : \(.raison)"'; fi
+  if [ -n "$n" ]; then echo "PROCHAIN=$n"; return; fi
+  echo "PROCHAIN="; analyse | jq -r '"\(.cle) : \(.raison)"'
+  # Plus rien n'avance sans l'utilisateur : c'est le moment de tout lui demander, en une fois.
+  [ "${1:-}" = "sans-questions" ] || jq -r "$ATTEND_UTILISATEUR"'
+    | length as $n | select($n > 0 and all($t[]; .etat != "encours")) | "A_POSER=\($n) (détail : equipe-ticket questions)"' "$REG"
+}
+# Tickets qui attendent l'utilisateur, dans l'ordre de la file.
+ATTEND_UTILISATEUR='.tickets as $t | [$t[] | select(.etat == "a-valider" or (.etat == "suspendu" and ((.questions // []) | length) > 0))] | sort_by(.ordre)'
+
+# Le circuit court n'a pas de testeur : on vérifie le vrai changement, pas la promesse du plan. Affiche la raison d'en sortir, ou rien.
+MAX_FICHIERS=5; MAX_LIGNES=80
+SENSIBLE='migrat|schema|\.sql$|\.prisma$|auth|secur|secret|passw|token|permission|crypt|payment|paiement|\.env|docker|(^|/)\.(github|gitlab|circleci|claude)|package(-lock)?\.json$|\.lock$|pnpm-lock|(^|/)(requirements[^/]*\.txt|pyproject\.toml|composer\.json|gemfile|go\.(mod|sum)|cargo\.toml|pom\.xml|build\.gradle[^/]*)$|\.csproj$'
+hors_court() {
+  local d base diff
+  d=$(champ dossier); base=$(champ base)
+  if ref_existe "refs/remotes/origin/$base"; then base="origin/$base"; fi
+  diff=$(git -C "$d" -c core.quotePath=false diff --numstat --no-renames "$base...HEAD" 2>/dev/null) || { echo "comparaison avec $base impossible"; return; }
+  printf '%s\n' "$diff" | jq -Rrn --argjson mf "$MAX_FICHIERS" --argjson ml "$MAX_LIGNES" --arg sensible "$SENSIBLE" '
+    [inputs | select(. != "") | split("\t") | {lignes: ((.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)), f: (.[2:] | join("\t"))}]
+    | ([.[] | select(.f | test($sensible; "i")) | .f]) as $s | (map(.lignes) | add // 0) as $l
+    | if length == 0 then "aucun changement commité"
+      elif ($s | length) > 0 then "fichier sensible : \($s | join(", "))"
+      elif length > $mf then "\(length) fichiers modifiés (maximum \($mf))"
+      elif $l > $ml then "\($l) lignes modifiées (maximum \($ml))"
+      else empty end'
 }
 
 branche_principale() {
@@ -96,7 +126,7 @@ copier_locaux() {
     mkdir -p "$1/$(dirname "$f")" && cp -p "$RACINE/$f" "$1/$f"
   done
 }
-infos() { lire '.tickets[$k] | "DOSSIER=\(.dossier)\nBRANCHE=\(.branche)\nBASE=\(.base)\nPORT=\(.port)"'; }
+infos() { lire '.tickets[$k] | "DOSSIER=\(.dossier)\nBRANCHE=\(.branche)\nBASE=\(.base)\nPORT=\(.port)\nCIRCUIT=\(if .court then "court" else "normal" end)"'; }
 
 verrouiller
 [ -s "$REG" ] || echo '{"tickets":{}}' > "$REG"
@@ -107,7 +137,10 @@ case "$CMD" in
   suivant) suivant;;
   liste)
     if [ "${1:-}" = "--json" ]; then cat "$REG"
-    else jq -r '.tickets | to_entries | map(select(.value.etat != "termine")) | sort_by(.value.ordre)[] | [.key, .value.etat, (.value.branche // "-"), (if .value.pr then "PR #\(.value.pr)" else "-" end), .value.titre] | @tsv' "$REG"; fi;;
+    else jq -r '.tickets | to_entries | map(select(.value.etat != "termine")) | sort_by(.value.ordre)[] | [.key, .value.etat, (.value.branche // "-"), (if .value.pr then "PR #\(.value.pr)" else "-" end), .value.titre,
+      ([(if .value.court then "circuit court" else empty end), ((.value.questions // []) | length | select(. > 0) | "\(.) question(s)")] | join(", "))] | @tsv' "$REG"; fi;;
+  questions)
+    jq -r "$ATTEND_UTILISATEUR"'[] | "\(.cle) [\(if .etat == "a-valider" then "plan à valider" else "de côté" end)] \(.titre)", ((.questions // [])[] | "  ? \(.)")' "$REG";;
   nettoyer)
     [ -n "$DEPOT" ] || mourir "pas de dépôt GitHub configuré"
     AFAIRE=$(jq -r '.tickets | to_entries[] | select(.value.etat == "livre" and .value.pr != null) | "\(.key) \(.value.pr)"' "$REG")
@@ -119,31 +152,56 @@ case "$CMD" in
         closed) echo "$k : PR #$n fermée sans merge, worktree gardé";;
       esac
     done <<< "$AFAIRE";;
-  ajouter|valider|ouvrir|livrer|pr|suspendre|reprendre|fermer)
+  ajouter|valider|question|repondre|controler|normal|ouvrir|livrer|pr|suspendre|reprendre|fermer)
     [ $# -gt 0 ] || mourir "clé de ticket manquante"
     CLE=$1; shift; cle_valide "$CLE"
     case "$CMD" in
       ajouter)
         [ $# -gt 0 ] || mourir "titre manquant"
-        TITRE=$1; shift; FICHIERS=""; APRES=""; DEPART="attente"
+        TITRE=$1; shift; FICHIERS=""; APRES=""; DEPART="attente"; COURT=false; QUESTIONS="[]"
         while [ $# -gt 0 ]; do case "$1" in
           --fichiers) FICHIERS=${2:-}; shift; shift || true;;
           --apres) APRES=${2:-}; shift; shift || true;;
           --a-valider) DEPART="a-valider"; shift;;
+          --question)
+            [[ "${2:-}" =~ [^[:space:]] ]] || mourir "question vide"
+            QUESTIONS=$(jq -cn --argjson q "$QUESTIONS" --arg x "$2" '$q + [$x]'); DEPART="a-valider"; shift 2;;
+          --court) if [ "$(cfg '.regles.circuit_court')" = "false" ]; then echo "circuit court désactivé dans ce projet : circuit normal"; else COURT=true; fi; shift;;
           *) mourir "option inconnue : $1";;
         esac; done
+        [ "$COURT" = false ] || [ "$QUESTIONS" = "[]" ] || { COURT=false; echo "un ticket avec une question suit le circuit normal"; }
         E=$(champ etat); [ -z "$E" ] || [ "$E" = "termine" ] || { echo "$CLE est déjà dans la file ($E)"; exit 0; }
         if [ -n "$APRES" ]; then
           [ "$APRES" != "$CLE" ] || mourir "un ticket ne peut pas dépendre de lui-même"
           [ -n "$(jq -r --arg a "$APRES" '.tickets[$a].etat // empty' "$REG")" ] || mourir "ajoute d'abord $APRES"
         fi
-        ecrire --arg t "$TITRE" --arg f "$FICHIERS" --arg a "$APRES" --arg e "$DEPART" '
+        ecrire --arg t "$TITRE" --arg f "$FICHIERS" --arg a "$APRES" --arg e "$DEPART" --argjson c "$COURT" --argjson q "$QUESTIONS" '
           .tickets[$k] = {cle: $k, titre: $t, etat: $e, ordre: (([.tickets[].ordre] | max // 0) + 1),
-            fichiers: ($f | split(",") | map(gsub("^(\\s|\\./)+|\\s+$"; "") | select(. != ""))), apres: (if $a == "" then null else $a end)}'
-        echo "$CLE ajouté ($DEPART)"; suivant;;
+            fichiers: ($f | split(",") | map(gsub("^(\\s|\\./)+|\\s+$"; "") | select(. != ""))), apres: (if $a == "" then null else $a end)}
+            + (if $c then {court: true} else {} end) + (if $q == [] then {} else {questions: $q} end)'
+        echo "$CLE ajouté ($DEPART$([ "$COURT" = true ] && echo ", circuit court"))"; suivant sans-questions;;
       valider)
         exige; [ "$(champ etat)" = "a-valider" ] || mourir "$CLE n'attend pas de validation"
+        sans_question
         ecrire '.tickets[$k].etat = "attente"'; suivant;;
+      question)
+        exige; Q=${1:-}; [[ "$Q" =~ [^[:space:]] ]] || mourir "question vide"
+        case "$(champ etat)" in encours|attente|suspendu|a-valider) ;; *) mourir "$CLE est « $(champ etat) »";; esac
+        ecrire --arg q "$Q" '.tickets[$k] |= (.questions = ((.questions // []) + [$q]) | .etat = (if .etat == "a-valider" then "a-valider" else "suspendu" end))'
+        echo "$CLE de côté, question notée"; suivant;;
+      repondre)
+        exige; Q=${1:-}; [[ "$Q" =~ [^[:space:]] ]] || mourir "réponse vide"
+        [ "$(lire '(.tickets[$k].questions // []) | length')" != 0 ] || mourir "$CLE n'a pas de question en attente"
+        ecrire --arg r "$Q" '.tickets[$k] |= (.reponses = ((.reponses // []) + [{questions: .questions, reponse: $r}]) | del(.questions) | if .etat == "suspendu" then .etat = "attente" else . end)'
+        if [ "$(champ etat)" = "a-valider" ]; then echo "$CLE : réponse notée, plan encore à valider (equipe-ticket valider $CLE)"; else echo "$CLE : réponse notée, le ticket repart"; fi
+        suivant;;
+      controler)
+        exige; [ "$(champ etat)" = "encours" ] || mourir "$CLE n'est pas en cours"
+        [ -z "$(git -C "$(champ dossier)" status --porcelain)" ] || mourir "$CLE a des changements non commités"
+        [ "$(champ court)" = "true" ] || { echo "CIRCUIT=normal"; exit 0; }
+        R=$(hors_court)
+        if [ -z "$R" ]; then echo "CIRCUIT=court"; else ecrire 'del(.tickets[$k].court)'; echo "CIRCUIT=normal ($R)"; fi;;
+      normal) exige; ecrire 'del(.tickets[$k].court)'; echo "$CLE : CIRCUIT=normal";;
       ouvrir)
         exige
         case "$(champ etat)" in
@@ -198,6 +256,9 @@ case "$CMD" in
         PR=""; [ "${1:-}" = "--pr" ] && PR=$(printf '%s' "${2:-}" | tr -d '#')
         [[ "$PR" =~ ^[0-9]*$ ]] || mourir "numéro de PR invalide"
         [ -z "$(git -C "$(champ dossier)" status --porcelain)" ] || mourir "$CLE a des changements non commités"
+        if [ "$(champ court)" = "true" ]; then
+          R=$(hors_court); [ -z "$R" ] || mourir "$CLE dépasse le circuit court ($R) : lance « equipe-ticket normal $CLE », puis le testeur et une relecture"
+        fi
         ecrire --arg pr "$PR" '.tickets[$k] |= (.etat = "livre" | if $pr != "" then .pr = ($pr | tonumber) else . end)'
         echo "$CLE livré"; suivant;;
       pr)
@@ -208,6 +269,7 @@ case "$CMD" in
         ecrire '.tickets[$k].etat = "suspendu"'; echo "$CLE suspendu"; suivant;;
       reprendre)
         exige; case "$(champ etat)" in livre|suspendu) ;; *) mourir "$CLE est « $(champ etat) »";; esac
+        sans_question
         ecrire '.tickets[$k].etat = "attente"'; suivant;;
       fermer)
         exige; D=$(champ dossier); B=$(champ branche)

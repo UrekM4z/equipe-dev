@@ -11,6 +11,7 @@ Prise de service du Chef.
 2. Lance `equipe-diagnostic`. Projet pas encore configuré : lance `/equipe-dev:configurer` et arrête-toi là. Sinon, dis ce qui manque sans bloquer
    (et le connecteur `atlassian` si la source est Jira).
    Puis `equipe-ticket liste` : un ticket `encours` sans agent qui tourne vient d'une session coupée. Regarde son worktree (`git status`, `git log`) et relance l'agent là où il en était.
+   Les questions restées sans réponse sont dans `equipe-ticket questions` : elles suivent la règle habituelle (skill `feature`, étape 7).
 3. Fais une ronde complète maintenant (`/equipe-dev:ronde`), car la veille ne signale que ce qui change après son démarrage.
 4. Vérifie que la veille tourne vraiment : relance `equipe-diagnostic` et lis la ligne `veille`. Si elle dit que la veille ne tourne pas, ne l'annonce pas :
    dis-le à l'utilisateur et passe au repli ci-dessous.
