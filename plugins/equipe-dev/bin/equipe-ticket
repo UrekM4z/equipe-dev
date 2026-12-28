@@ -21,10 +21,17 @@ equipe-ticket reprendre <clé>          remet en attente un ticket livré ou sus
 equipe-ticket fermer <clé> [--forcer]  supprime le worktree (refuse s'il reste du travail non sauvegardé)
 equipe-ticket nettoyer                 ferme les tickets dont la PR est mergée
 equipe-ticket liste [--json]
+equipe-ticket etape <n>/<total> "<étape>"  un agent dit où il en est, le village le lit (rien n'est enregistré)
 equipe-ticket etat                     dossier d'état de ce projet
 AIDE
 }
 mourir() { echo "ERREUR : $*" >&2; exit 1; }
+# Avant tout le reste : appelée souvent, elle ne lit ni le projet ni la file.
+if [ "${1:-}" = etape ]; then
+  [[ "${2:-}" =~ ^([0-9]{1,3})/([0-9]{1,3})$ ]] || mourir "usage : equipe-ticket etape <finies>/<total> \"<étape en cours>\""
+  [ "$((10#${BASH_REMATCH[2]}))" -gt 0 ] && [ "$((10#${BASH_REMATCH[1]}))" -le "$((10#${BASH_REMATCH[2]}))" ] || mourir "étape impossible : $2"
+  echo "ÉTAPE $2"; exit 0
+fi
 for outil in git jq; do command -v $outil >/dev/null || mourir "$outil manque"; done
 [ $# -gt 0 ] || { aide; exit 1; }
 charger_projet || mourir "ce dossier n'est pas un dépôt git"
