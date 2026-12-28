@@ -13,6 +13,8 @@ export type Actif = {
   taches: Tache[]
   /** XP déjà pris sur cette mission, pour les plafonds. */
   gains?: { edits?: number; tests?: number }
+  /** XP vraiment reçu sur cette mission, plafond du jour compris. */
+  xp?: number
 }
 
 /** Un ticket tel que `equipe-ticket` l'écrit dans tickets.json. */
@@ -74,7 +76,12 @@ export type FichePerso = {
 /** Le score de cette machine, gardé d'une session à l'autre. */
 export type Profil = { nom: string; saison: 'auto' | Saison; agents: Record<Role, FichePerso> }
 
-export type Onglet = 'discussion' | 'fiche' | 'quetes' | 'prs' | 'tests' | 'veille' | 'projet'
+/** Une quête terminée. `fin` absent : date inconnue. `xp` : ce que chaque agent passé dessus y a gagné. */
+export type Quete = { cle: string; titre: string; pr?: number; fin?: number; xp: Partial<Record<Role, number>> }
+/** Gardées par projet, de la plus récente à la plus ancienne. `ouvertes` : l'XP des tickets pas encore livrés. */
+export type Chroniques = { finies: Quete[]; ouvertes: Record<string, Quete['xp']> }
+
+export type Onglet = 'discussion' | 'fiche' | 'quetes' | 'chroniques' | 'prs' | 'tests' | 'veille' | 'projet'
 
 /** Où part ce qu'on lance ou ce qu'on dit. */
 export type Envoi =
@@ -85,7 +92,7 @@ export type Envoi =
 /** Une action qui attend la confirmation de l'utilisateur. */
 export type Demande = { titre: string; envoi: Envoi; fil?: string }
 /** Ce qui est coché ou en attente dans la fenêtre ouverte. */
-export type Choix = { coches?: string[]; securite?: boolean; toutes?: boolean; tout?: boolean; demande?: Demande }
+export type Choix = { coches?: string[]; securite?: boolean; toutes?: boolean; tout?: boolean; page?: number; demande?: Demande }
 /** La fenêtre ouverte dans le village, une seule à la fois. */
 export type Fenetre = Choix &
   ({ type: 'agent'; role: Role; onglet: Onglet; sujet?: string } | { type: 'ticket'; cle: string })
@@ -151,6 +158,7 @@ declare module 'claude-code' {
       trafic: Shaped<Trafic>
       alerte: Shaped<Alerte>
       profil: Shaped<Profil>
+      chroniques: Shaped<Chroniques>
       eclat: Shaped<{ role?: Role; niveau?: number; quand?: number }>
     }
   }

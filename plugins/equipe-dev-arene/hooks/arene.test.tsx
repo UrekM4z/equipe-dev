@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+import { CHRONIQUES_VIDES, MAX_QUETES, crediter, dateCourte, lireChroniques, tenir, xpDe } from './chroniques'
 import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine } from './dessin'
 import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
@@ -1059,4 +1060,98 @@ test('/arene demo dragon : le feu s’arrête tout seul et rien n’est enregist
   await m.horloge.advance(40_000)
   expect(await dessine($)).not.toContain('Le village brûle')
   expect(m.tous[`${ETAT}/alerte.json`]).toBeUndefined()
+})
+
+// --- Les Chroniques ---
+
+const billet = (cle: string, etat: string, pr?: number) => ({ cle, titre: `Titre ${cle}`, etat, ordre: 1, ...(pr ? { pr } : {}) })
+const passage = (date: string) => ({ agentId: 'a', statut: 'termine' as const, session: 's', date })
+
+test('règles : une quête livrée s’inscrit une fois, avec sa date, ses agents et son XP', () => {
+  const jour = Date.parse('2026-12-28T12:00:00Z')
+  const enCours = crediter(crediter(CHRONIQUES_VIDES, 'VIL-1', 'backend', 105), 'VIL-1', 'backend', 50)
+  const livree = tenir(enCours, [billet('VIL-1', 'encours')], [billet('VIL-1', 'livre')], { 'VIL-1': { testeur: passage('2026-12-24T10:00:00Z') } }, jour)
+  expect(livree).toEqual({ finies: [{ cle: 'VIL-1', titre: 'Titre VIL-1', fin: jour, xp: { backend: 155, testeur: 0 } }], ouvertes: {} })
+  // Rien de neuf : le même objet, donc rien à écrire. La PR notée après coup est ajoutée, la date ne bouge pas.
+  expect(tenir(livree, undefined, [billet('VIL-1', 'livre')], {}, jour + 1e6)).toBe(livree)
+  const relue = crediter(tenir(livree, undefined, [billet('VIL-1', 'termine', 44)], {}, jour + 1e6), 'VIL-1', 'reviewer', 60)
+  expect(relue.finies[0]).toMatchObject({ pr: 44, fin: jour })
+  expect(relue.finies.map(xpDe)).toEqual([215])
+  // Repris : il quitte la liste sans perdre son XP, et y revient à la prochaine livraison.
+  const reprise = tenir(relue, undefined, [billet('VIL-1', 'attente', 44)], {}, jour)
+  expect(reprise.finies).toEqual([])
+  expect(tenir(reprise, undefined, [billet('VIL-1', 'livre', 44)], {}, jour).finies.map(xpDe)).toEqual([215])
+})
+
+test('règles : ce qui a été livré village fermé, les abandons, la limite et un contenu abîmé', () => {
+  const jour = Date.parse('2026-12-28T12:00:00Z')
+  const file = [billet('VIL-1', 'termine', 4), billet('VIL-2', 'livre'), billet('VIL-3', 'termine')]
+  const { finies } = tenir(CHRONIQUES_VIDES, undefined, file, { 'VIL-2': { backend: passage('2026-12-24T10:00:00Z') } }, jour)
+  // Date du dernier agent, ou aucune : jamais celle d'aujourd'hui. VIL-3, fermé sans livraison, est un abandon.
+  expect(finies.map(q => [q.cle, q.fin])).toEqual([['VIL-2', Date.parse('2026-12-24T10:00:00Z')], ['VIL-1', undefined]])
+  const trop = Array.from({ length: MAX_QUETES + 5 }, (_, i) => billet(`VIL-${i}`, 'livre'))
+  const plein = tenir(CHRONIQUES_VIDES, undefined, trop, {}, jour)
+  expect(plein.finies.length).toBe(MAX_QUETES)
+  expect(tenir(plein, trop, trop, {}, jour)).toBe(plein)
+  expect(lireChroniques('non')).toEqual(CHRONIQUES_VIDES)
+  expect(lireChroniques({ finies: [3, { cle: 'A', xp: { backend: 'x', lead: 5, intrus: 1 }, fin: 'hier' }], ouvertes: [] })).toEqual({ finies: [{ cle: 'A', titre: '', xp: { lead: 5 } }], ouvertes: {} })
+  expect(dateCourte(new Date(2026, 11, 24, 12).getTime(), jour)).toBe('24 déc.')
+  expect(dateCourte(new Date(2025, 4, 1, 12).getTime(), jour)).toBe('1er mai 2025')
+})
+
+test('un ticket livré entre dans les Chroniques du Chef avec sa PR et son XP, gardés pour la prochaine session', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($, 140)
+  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'onglet-chroniques' })
+  expect(await textes(ui)).toContain('Aucune quête terminée')
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'CLE=VIL-1')
+  await $.tool.call({ tool: 'Bash', command: 'pytest', agentId: 'a1' } as never)
+  await $.agent.report(rapport('a1'))
+  // Pas encore livré : pas encore dans la liste.
+  expect(await textes(ui)).toContain('Aucune quête terminée')
+  const livre = (cle: string, titre: string, ordre: number, pr: number) => [cle, { cle, titre, etat: 'livre', ordre, pr }]
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: Object.fromEntries([livre('VIL-1', 'Connexion', 1, 44)]) })
+  await m.horloge.advance(2000)
+  expect(await textes(ui)).toContain('1 quête accomplie · 55 XP')
+  expect(await textes(ui)).toContain('PR #44 · Sorcier')
+  expect(m.garde[`chroniques:${ETAT}`]).toMatchObject({ finies: [{ cle: 'VIL-1', pr: 44, xp: { backend: 55 } }], ouvertes: {} })
+  await ui.press({ key: 'quete-VIL-1' })
+  expect(await textes(ui)).toContain('⭐ 55 XP · Sorcier 55')
+  await ui.unmount()
+  // Une autre session a écrit entre-temps : sa quête apparaît, rien n'est perdu.
+  const garde = m.garde[`chroniques:${ETAT}`] as { finies: object[] }
+  m.garde[`chroniques:${ETAT}`] = { ...garde, finies: [...garde.finies, { cle: 'VIL-9', titre: 'Ailleurs', xp: { lead: 5 } }] }
+  await m.horloge.advance(2000)
+  const suite = await monter($, 140)
+  await suite.press({ key: 'fermer' })
+  await suite.press({ key: 'parler-au-chef' })
+  await suite.press({ key: 'onglet-chroniques' })
+  expect(await textes(suite)).toContain('2 quêtes accomplies · 60 XP')
+  await suite.unmount()
+})
+
+test('les Chroniques se lisent par pages, sur toutes les surfaces', async ($, on) => {
+  const finies = Array.from({ length: 12 }, (_, i) => ({ cle: `VIL-${i + 10}`, titre: `Quête ${i}`, fin: 1e12 - i, xp: { backend: 1000 } }))
+  const m = monde(on)
+  m.garde[`chroniques:${ETAT}`] = { finies, ouvertes: {} }
+  await $.session.start(DEMARRAGE)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANNEAU, surface })
+    const quetes = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('quete-VIL'))
+    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'parler-au-chef' })
+    await ui.press({ key: 'onglet-chroniques' })
+    expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toContain('12 quêtes accomplies · 12 000 XP')
+    expect((await quetes()).length).toBe(5)
+    expect(await ui.find({ type: 'Button', key: 'recentes' })).toBeUndefined()
+    await ui.press({ key: 'anciennes' })
+    await ui.press({ key: 'anciennes' })
+    expect(await quetes()).toEqual(['quete-VIL-20', 'quete-VIL-21'])
+    expect(await ui.find({ type: 'Button', key: 'anciennes' })).toBeUndefined()
+    await ui.press({ key: 'recentes' })
+    expect((await quetes())[0]).toBe('quete-VIL-15')
+    await ui.press({ key: 'fermer' })
+    await ui.unmount()
+  }
 })

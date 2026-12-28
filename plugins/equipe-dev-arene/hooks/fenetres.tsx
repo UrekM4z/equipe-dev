@@ -1,8 +1,9 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
+import type { Chroniques, Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
+import { PAR_PAGE, MAX_QUETES, dateCourte, rolesDe, xpDe } from './chroniques'
 import { CLAIR, DOUX } from './couleurs'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
 import type { Sujet } from './discussion'
@@ -43,7 +44,7 @@ const heure = (ms: number) => {
 
 /** Les pages de chaque personnage ; la première s'ouvre par défaut. */
 const ONGLETS: Record<Role, [Onglet, string][]> = {
-  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['veille', '🔭 Veille'], ['projet', '📚 Projet'], ['fiche', '⭐ Fiche']],
+  lead: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Quêtes'], ['chroniques', '📖 Chroniques'], ['veille', '🔭 Veille'], ['projet', '📚 Projet'], ['fiche', '⭐ Fiche']],
   frontend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier'], ['fiche', '⭐ Fiche']],
   backend: [['discussion', '💬 Discussion'], ['quetes', '🎟️ Confier'], ['fiche', '⭐ Fiche']],
   testeur: [['tests', '🧪 Tester'], ['discussion', '💬 Discussion'], ['fiche', '⭐ Fiche']],
@@ -54,7 +55,7 @@ export const fenetreDe = (role: Role, sujet?: string): Fenetre => ({
   type: 'agent', role, onglet: sujet ? 'discussion' : (ONGLETS[role][0]?.[0] ?? 'discussion'), ...(sujet ? { sujet } : {}),
 })
 
-export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; trafic: Trafic; profil: Profil; maintenant: number }
+export type Donnees = { v: Village; fils: Fils; projet: Projet; sources: Sources; trafic: Trafic; profil: Profil; chroniques: Chroniques; maintenant: number }
 
 export function fenetre(o: Outils, f: Fenetre, d: Donnees, g: Gestes) {
   return f.type === 'ticket' ? fenetreTicket(o, f, d, g) : fenetreAgent(o, f, d, g)
@@ -98,6 +99,7 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
     if (f.onglet === 'tests') return pageTests(o, f, d, g)
     if (f.onglet === 'veille') return pageVeille(o, d.projet, g)
     if (f.onglet === 'projet') return pageProjet(o, d.projet)
+    if (f.onglet === 'chroniques') return pageChroniques(o, f, d, g)
     if (f.onglet === 'fiche') return pageFiche(o, f.role, d)
     return discussion(o, f, d, g)
   }
@@ -105,7 +107,7 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
     <Box flexDirection="column" gap={0.5}>
       <Box gap={0.5} flexWrap="wrap">
         {ONGLETS[f.role].map(([onglet, libelle]) => (
-          <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [], tout: false })}>
+          <Button key={`onglet-${onglet}`} variant={f.onglet === onglet ? 'primary' : 'secondary'} onPress={() => g.ouvrir({ ...suite, onglet, coches: [], tout: false, page: 0 })}>
             {onglet === 'veille' ? libelle + pastille : libelle}
           </Button>
         ))}
@@ -113,6 +115,47 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
       <Box flexDirection="column" padding={1} {...bord(o.v.creux, o.v.bordDoux)}>{page()}</Box>
     </Box>
   ), f.role)
+}
+
+/** Les quêtes terminées, par pages : en plein écran, une fenêtre trop haute ne défile pas. */
+function pageChroniques(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
+  const { Box, Text, Button, v } = o
+  const { finies } = d.chroniques
+  if (finies.length === 0) {
+    return <Text color={DOUX}>Aucune quête terminée pour l’instant. Chaque ticket livré s’inscrira ici, avec sa PR et l’XP gagné.</Text>
+  }
+  const pages = Math.ceil(finies.length / PAR_PAGE)
+  const page = Math.min(f.page ?? 0, pages - 1)
+  const total = finies.reduce((somme, q) => somme + xpDe(q), 0)
+  const s = finies.length > 1 ? 's' : ''
+  const titre = finies.length >= MAX_QUETES ? `Les ${MAX_QUETES} dernières quêtes` : `${finies.length} quête${s} accomplie${s}`
+  return (
+    <Box flexDirection="column" gap={0.5}>
+      <Text color={CLAIR} weight="semibold">{titre}{total > 0 ? ` · ${milliers(total)} XP` : ''}</Text>
+      {finies.slice(page * PAR_PAGE, (page + 1) * PAR_PAGE).map(q => {
+        const xp = xpDe(q)
+        const detail = [q.fin ? dateCourte(q.fin, d.maintenant) : '', q.pr ? `PR #${q.pr}` : '', rolesDe(q).map(r => ROLES[r].nom).join(', ')]
+        return (
+          <Button key={`quete-${q.cle}`} plain label={`${q.cle} ${q.titre}`} onPress={() => g.ouvrir({ type: 'ticket', cle: q.cle })}>
+            <Box key={`quete-ligne-${q.cle}`} flexDirection="column" paddingX={1} paddingY={0.5} {...bord(v.ligne, v.bordDoux)} hover={{ backgroundColor: v.survol }}>
+              <Box justifyContent="space-between" gap={1}>
+                <Text color={CLAIR} wrap="truncate-end">{q.cle} · {couper(q.titre, 36)}</Text>
+                {xp > 0 && <Text color="#fde68a">+{milliers(xp)} XP</Text>}
+              </Box>
+              <Text color={DOUX} size="footnote" wrap="truncate-end">{detail.filter(Boolean).join(' · ') || 'date inconnue'}</Text>
+            </Box>
+          </Button>
+        )
+      })}
+      {pages > 1 && (
+        <Box justifyContent="space-between" alignItems="center" gap={1}>
+          {page > 0 ? <Button key="recentes" onPress={() => g.changer({ ...f, page: page - 1 })}>‹ Plus récentes</Button> : <Text> </Text>}
+          <Text color={DOUX} size="footnote">{page + 1} / {pages}</Text>
+          {page < pages - 1 ? <Button key="anciennes" onPress={() => g.changer({ ...f, page: page + 1 })}>Plus anciennes ›</Button> : <Text> </Text>}
+        </Box>
+      )}
+    </Box>
+  )
 }
 
 function pageFiche({ Box, Text, Progress }: Outils, role: Role, d: Donnees) {
@@ -282,6 +325,9 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   if (f.demande) return cadre(o, `📜 ${cle}`, 'À confirmer', g, confirmation(o, { ...f, demande: f.demande }, g))
   const ticket = d.v.tickets.find(t => t.cle === cle)
   const ligne = lignesTickets(d.v, enRoute(d.trafic)).find(l => l.id === cle)
+  const quete = d.chroniques.finies.find(q => q.cle === cle)
+  const pr = ticket?.pr ?? quete?.pr
+  const gains = quete ? rolesDe(quete).filter(r => quete.xp[r]).map(r => `${ROLES[r].nom} ${milliers(quete.xp[r] ?? 0)}`) : []
   const chemin = etapes(d.trafic, cle)
   const renvois = d.trafic.parcours[cle]?.renvois ?? 0
   const suivi = suiviDe(d.trafic, d.v.tickets) === cle
@@ -290,10 +336,11 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   const { site, depot } = d.projet
   const issue = /^GH-(\d+)$/.exec(cle)?.[1]
   const roles = (Object.keys(ROLES) as Role[]).filter(r => r !== 'lead' && (presents.some(a => a.role === r) || passes[r]))
-  return cadre(o, `📜 ${cle}${ticket?.pr ? ` · PR #${ticket.pr}` : ''}`, couper(ticket?.titre || ligne?.titre || '', 90), g, (
+  return cadre(o, `📜 ${cle}${pr ? ` · PR #${pr}` : ''}`, couper(ticket?.titre || ligne?.titre || quete?.titre || '', 90), g, (
     <Box flexDirection="column" gap={1}>
       <Text color={CLAIR}>{ligne ? `${ligne.ou} · ${fraction(ligne)}` : '✅ terminé'}</Text>
       {chemin !== '' && <Text color={DOUX} size="footnote">{chemin}</Text>}
+      {quete && gains.length > 0 && <Text color="#fde68a" size="footnote">⭐ {milliers(xpDe(quete))} XP · {gains.join(' · ')}</Text>}
       {renvois > 0 && <Text color="#ff8a80" size="footnote">↩ Renvoyé {renvois} fois</Text>}
       {roles.map(r => {
         const actif = presents.find(a => a.role === r)
@@ -304,7 +351,7 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
           </Box>
         )
       })}
-      {roles.length === 0 && <Text color={DOUX} size="footnote">Aucun agent n’a encore travaillé sur ce ticket.</Text>}
+      {roles.length === 0 && gains.length === 0 && <Text color={DOUX} size="footnote">Aucun agent n’a encore travaillé sur ce ticket.</Text>}
       <Box gap={1} flexWrap="wrap">
         {ticket?.etat === 'a-valider' && <Button key="valider" variant="primary" onPress={() => g.demander(f, () => demandeValidation(cle))}>✓ Valider le plan</Button>}
         {ticket?.pr ? <Button key="relire-pr" onPress={() => g.demander(f, () => demandeRelecture([`#${ticket.pr}`]))}>🔎 Envoyer au Marchand</Button> : null}
@@ -319,7 +366,7 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
       <Box gap={2}>
         {site && !issue && ticket ? <Link href={`${site}/browse/${cle}`} label="Voir dans Jira" /> : null}
         {depot && issue ? <Link href={`https://github.com/${depot}/issues/${issue}`} label="Voir l’issue" /> : null}
-        {depot && ticket?.pr ? <Link href={`https://github.com/${depot}/pull/${ticket.pr}`} label={`Voir la PR #${ticket.pr}`} /> : null}
+        {depot && pr ? <Link href={`https://github.com/${depot}/pull/${pr}`} label={`Voir la PR #${pr}`} /> : null}
       </Box>
     </Box>
   ))
