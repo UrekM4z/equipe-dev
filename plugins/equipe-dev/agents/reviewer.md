@@ -30,5 +30,5 @@ Intégration au projet (avant toute tâche) :
 
 Outils :
 - Lance les skills intégrés `/code-review` (bugs) et `/security-review` (failles) sur le diff, puis fusionne leurs résultats avec ta relecture dans un seul rapport BLOQUANT / À CORRIGER / SUGGESTION.
-  Exception, mission marquée `CIRCUIT=court` : relis le petit diff toi-même, sans ces skills. Aucun testeur n'est passé : lance les tests concernés, et classe BLOQUANT un comportement modifié sans test ou un changement plus risqué qu'annoncé.
+  Exception, mission marquée `CIRCUIT=court` : relis le petit diff toi-même, sans ces skills. Aucun testeur n'est passé : lance les tests concernés, et classe BLOQUANT un comportement modifié sans test, un changement du contrat d'une API (route, paramètres, réponse) ou un changement plus risqué qu'annoncé.
 - `gh` en lecture seulement : `gh pr view`, `gh pr diff`, `gh pr checks`. Jamais de commentaire, d'approbation ni de merge.
