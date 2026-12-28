@@ -34,6 +34,10 @@ esac
 [ -n "$(cfg .worktrees.preparer)" ] && ok "préparation d'un worktree : $(cfg .worktrees.preparer)" || avis "worktrees.preparer est vide : les dépendances ne seront pas installées dans chaque worktree"
 if [ -n "$(git -C "$RACINE" ls-files --others --ignored --exclude-standard -- '.env' '.env.*' '*/.env')" ] && [ ! -f "$RACINE/.worktreeinclude" ]; then
   avis "un fichier .env existe mais il n'y a pas de .worktreeinclude : les worktrees ne l'auront pas"; fi
+# La veille réécrit veille.json à chaque passage : un fichier récent prouve qu'elle tourne.
+I=$(cfg .ronde.veille_secondes); case "$I" in ''|*[!0-9]*) I=120;; esac
+if [ -n "$(find "$ETAT/veille.json" -mmin "-$((I / 30 + 2))" 2>/dev/null)" ]; then ok "veille : active (dernier passage récent)"
+else avis "veille : ne tourne pas (elle démarre avec /equipe-dev:service)"; fi
 [ -f "$ARENE/machine.json" ] && ok "horaires de la machine" || avis "pas de machine.json : la veille tourne 24 h/24"
 command -v npx >/dev/null && ok "npx (Playwright)" || avis "npx manque : pas de vérification dans le navigateur"
 exit $KO
