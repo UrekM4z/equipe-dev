@@ -86,16 +86,19 @@ ATTEND_UTILISATEUR='.tickets as $t | [$t[] | select(.etat == "a-valider" or (.et
 # Le circuit court n'a pas de testeur : on vérifie le vrai changement, pas la promesse du plan. Affiche la raison d'en sortir, ou rien.
 MAX_FICHIERS=5; MAX_LIGNES=80
 SENSIBLE='migrat|schema|\.sql$|\.prisma$|auth|secur|secret|passw|token|permission|crypt|payment|paiement|\.env|docker|(^|/)\.(github|gitlab|circleci|claude)|package(-lock)?\.json$|\.lock$|pnpm-lock|(^|/)(requirements[^/]*\.txt|pyproject\.toml|composer\.json|gemfile|go\.(mod|sum)|cargo\.toml|pom\.xml|build\.gradle[^/]*)$|\.csproj$'
+# Contrat d'API et modèles de données : reconnus au nom du fichier ou du dossier, le reste revient au relecteur.
+SENSIBLE="$SENSIBLE"'|route|serializ|serialis|controller|endpoint|openapi|swagger|graphql|\.gql$|\.proto$|(^|/)(urls|views)\.py$|(^|[/._-])(dtos?|models?|entit(y|ies))([/._-]|$)|(dto|entity)\.[a-z]+$'
 hors_court() {
   local d base diff
   d=$(champ dossier); base=$(champ base)
   if ref_existe "refs/remotes/origin/$base"; then base="origin/$base"; fi
   diff=$(git -C "$d" -c core.quotePath=false diff --numstat --no-renames "$base...HEAD" 2>/dev/null) || { echo "comparaison avec $base impossible"; return; }
   printf '%s\n' "$diff" | jq -Rrn --argjson mf "$MAX_FICHIERS" --argjson ml "$MAX_LIGNES" --arg sensible "$SENSIBLE" '
-    [inputs | select(. != "") | split("\t") | {lignes: ((.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)), f: (.[2:] | join("\t"))}]
-    | ([.[] | select(.f | test($sensible; "i")) | .f]) as $s | (map(.lignes) | add // 0) as $l
+    [inputs | select(. != "") | split("\t") | {lignes: ((.[0] | tonumber? // 0) + (.[1] | tonumber? // 0)), binaire: (.[0] == "-"), f: (.[2:] | join("\t"))}]
+    | ([.[] | select(.f | test($sensible; "i")) | .f]) as $s | ([.[] | select(.binaire) | .f]) as $b | (map(.lignes) | add // 0) as $l
     | if length == 0 then "aucun changement commité"
       elif ($s | length) > 0 then "fichier sensible : \($s | join(", "))"
+      elif ($b | length) > 0 then "fichier binaire : \($b | join(", "))"
       elif length > $mf then "\(length) fichiers modifiés (maximum \($mf))"
       elif $l > $ml then "\($l) lignes modifiées (maximum \($ml))"
       else empty end'
@@ -187,7 +190,7 @@ case "$CMD" in
       question)
         exige; Q=${1:-}; [[ "$Q" =~ [^[:space:]] ]] || mourir "question vide"
         case "$(champ etat)" in encours|attente|suspendu|a-valider) ;; *) mourir "$CLE est « $(champ etat) »";; esac
-        ecrire --arg q "$Q" '.tickets[$k] |= (.questions = ((.questions // []) + [$q]) | .etat = (if .etat == "a-valider" then "a-valider" else "suspendu" end))'
+        ecrire --arg q "$Q" '.tickets[$k] |= (.questions = ((.questions // []) + [$q]) | .etat = (if .etat == "a-valider" then "a-valider" else "suspendu" end) | del(.court))'
         echo "$CLE de côté, question notée"; suivant;;
       repondre)
         exige; Q=${1:-}; [[ "$Q" =~ [^[:space:]] ]] || mourir "réponse vide"
