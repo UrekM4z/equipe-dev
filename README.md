@@ -26,6 +26,7 @@ Rien n'est à modifier dans ce dépôt : tes réglages restent dans ton projet.
 **3. Travailler**
 - Un besoin précis : `/equipe-dev:feature "ajouter l'export CSV"` ou `/equipe-dev:feature ABC-51 ABC-52` (Jira) ou `GH-12` (issue GitHub)
 - En autonomie : `claude --agent equipe-dev:chef "/equipe-dev:service"`. Le Chef surveille les tickets et les PR, et distribue le travail.
+  Quand ta relecture est demandée sur une PR GitHub, il la fait relire et te rend un compte rendu. C'est toi qui valides et qui écris sur la PR, sauf si tu lui demandes de publier.
 
 ## Un ticket = un worktree
 
@@ -64,7 +65,7 @@ Par défaut, chaque plan attend quand même ton accord. Pour que le Chef enchaî
 | Clé de `arene.json` | Rôle |
 |---|---|
 | `tickets.source` | `jira`, `github` (issues avec le label `tickets.label`) ou `aucune` |
-| `github.relire_autres` | `false` : le Chef ignore les PR ouvertes par les autres (`true` par défaut) |
+| `github.relire_autres` | `false` : le Chef ignore les PR ouvertes par les autres, sauf celles où ta relecture est demandée (`true` par défaut) |
 | `git.branche` | nom des branches, avec `{cle}` et `{titre}` |
 | `regles.circuit_court` | `false` : tous les tickets suivent le circuit complet (`true` par défaut) |
 | `worktrees.preparer` | commande lancée dans chaque nouvelle copie (`npm ci`, `uv sync`…) |

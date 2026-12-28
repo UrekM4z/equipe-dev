@@ -18,13 +18,13 @@ SECRETS="$ARENE/secrets.json"             # {"jira_email": "...", "jira_token": 
 SOURCE=$(source_tickets); SITE=""; JQL=""
 [ "$SOURCE" = "jira" ] && { SITE=$(cfg '.jira.site'); JQL=$(cfg '.ronde.jql'); }
 LABEL=$(cfg '.tickets.label'); LABEL=${LABEL:-equipe-dev}
-PR_AUTRES=$(cfg '.github.relire_autres')   # "false" : seules les PR de l'équipe et de l'utilisateur comptent
+PR_AUTRES=$(cfg '.github.relire_autres')   # "false" : seules comptent les PR de l'équipe, de l'utilisateur, et celles où sa relecture est demandée
 INTERVALLE=$(cfg '.ronde.veille_secondes'); case "$INTERVALLE" in ''|*[!0-9]*) INTERVALLE=120;; esac
 VU_FINAL="$ETAT/veille-vu.json"; VU="$VU_FINAL.$$"   # copie de travail : enregistrée seulement une fois les nouveautés annoncées
 STATUT="$ETAT/veille.json"; FILE_VUE=""
 EMAIL=${JIRA_EMAIL:-$( [ -f "$SECRETS" ] && jq -r '.jira_email // empty' "$SECRETS")}
 TOKEN=${JIRA_API_TOKEN:-$( [ -f "$SECRETS" ] && jq -r '.jira_token // empty' "$SECRETS")}
-MOI=$(gh api user --jq .login 2>/dev/null || echo "")
+MOI=""   # compte connecté à gh, lu au premier passage
 [ -f "$VU_FINAL" ] || echo '{"tickets":{},"prs":{},"init":false}' > "$VU_FINAL"
 FILE_VUE=$(jq -r '.file // empty' "$VU_FINAL")   # déjà annoncé avant une relance : ne pas le répéter
 ERREUR=""
@@ -104,14 +104,24 @@ while true; do
     fi
     # --- Pull requests ---
     if [ -n "$DEPOT" ]; then
-      P=$(gh api "repos/$DEPOT/pulls?state=open&per_page=50" 2>/dev/null)
+      [ -n "$MOI" ] || MOI=$(gh api user --jq .login 2>/dev/null) || MOI=""
+      P=$(gh api "repos/$DEPOT/pulls?state=open&per_page=100" 2>/dev/null)
       if echo "$P" | jq -e 'type=="array"' >/dev/null 2>&1; then
+        # Relectures demandées à ce compte. Un numéro sort de la liste quand la demande disparaît (relecture rendue) :
+        # une nouvelle demande sur la même PR est donc annoncée. Un brouillon attend d'être prêt. Les demandes faites à une équipe GitHub ne comptent pas.
+        NEUVES=" "
+        if [ -n "$MOI" ]; then
+          DEMANDEES=$(echo "$P" | jq -c --arg moi "$MOI" '[.[] | select(.draft | not) | select(any(.requested_reviewers[]?; .login == $moi)) | .number | tostring]')
+          NEUVES=" $(jq -r --argjson d "$DEMANDEES" '$d - (.relectures // []) | join(" ")' "$VU") "
+          jq --argjson d "$DEMANDEES" '.relectures=$d' "$VU" > "$VU.tmp" && mv "$VU.tmp" "$VU"
+        fi
         while IFS=$'\t' read -r num titre auteur maj brouillon branche; do
           [ -z "$num" ] && continue
           avant=$(jq -r --arg n "$num" '.prs[$n] // empty' "$VU")
           equipe=0
           if [ "$auteur" = "$MOI" ] || { [ -f "$ETAT/tickets.json" ] && jq -e --arg b "$branche" 'any(.tickets[]; .branche == $b)' "$ETAT/tickets.json" >/dev/null; }; then equipe=1; fi
-          if [ -z "$avant" ]; then
+          if [[ "$NEUVES" == *" $num "* ]]; then NOUV+=("PR #$num «$titre» de $auteur : relecture demandée à l'utilisateur")
+          elif [ -z "$avant" ]; then
             [ "$equipe" = 0 ] && [ "$brouillon" = false ] && [ "$PR_AUTRES" != false ] && NOUV+=("PR #$num «$titre» de $auteur à relire")
           elif [ "$avant" != "$maj" ] && [ "$equipe" = 1 ]; then
             NOUV+=("PR #$num de l'équipe a bougé (relecture, commentaire ou CI)")
