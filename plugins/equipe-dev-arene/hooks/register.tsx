@@ -10,7 +10,7 @@ import {
 } from './discussion'
 import type { Sujet } from './discussion'
 import {
-  NOMS_ROLES, ROLES, VIDE, actionDe, cleDans, couper, estimer, etapeDans, fraction, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe, tachesApres,
+  NOMS_ROLES, ROLES, VIDE, actionDe, cleDans, couper, enTickets, lignesAgents, lignesTickets, lireTickets, livres, modifier, retirer, roleDe,
 } from './etat'
 import type { LigneAgent } from './etat'
 import { dragonCalme, dragonColere, incendie } from './dragon'
@@ -32,7 +32,7 @@ const TITRE = "Village de l'équipe"
 // Taille d'une case du panneau, en pixels, hors terminal : sert à choisir la taille du texte et la forme de la carte.
 const PX_COLONNE = 8
 const PX_LIGNE = 20
-const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-1' })
+const village = atom({ plugin: 'equipe-dev-arene', key: 'village' } as const, VIDE, { shape: 'village-2' })
 const fils = atom({ plugin: 'equipe-dev-arene', key: 'fils' } as const, {}, { shape: 'fils-1' })
 const ouverte = atom({ plugin: 'equipe-dev-arene', key: 'fenetre' } as const, {}, { shape: 'fenetre-1' })
 const projet = atom({ plugin: 'equipe-dev-arene', key: 'projet' } as const, PROJET_VIDE, { shape: 'projet-2' })
@@ -487,7 +487,7 @@ async function arriver($: EngineInterface, id: string, role: Role, mission: stri
   await update($, village, v => {
     const connu = v.actifs[id]
     const cle = connu?.cle ?? cleDans(`${mission}\n${consigne}`, v.tickets)
-    const actif: Actif = { id, role, mission, action: '', taches: connu?.taches ?? [], ...(connu?.etape ? { etape: connu.etape } : {}), ...(connu?.estime ? { estime: connu.estime } : {}), ...(cle ? { cle } : {}) }
+    const actif: Actif = { id, role, mission, action: '', ...(cle ? { cle } : {}) }
     return { ...v, actifs: { ...v.actifs, [id]: actif } }
   })
 }
@@ -617,24 +617,6 @@ export const register: Register = on => {
         await recompenser($, id, actif.role, gain.fait)
       })
     }
-    if (suivi && fait.deny === undefined) {
-      await sansGener($, () =>
-        update($, village, v => {
-          const actif = v.actifs[id]
-          if (!actif) return v
-          const etape = outil === 'Bash' ? etapeDans(String(args.command ?? '')) : undefined
-          return modifier(v, id, etape ? { etape } : { estime: estimer(actif.role, actif.estime, outil, args) })
-        }),
-      )
-    }
-    if (suivi && fait.deny === undefined && !fait.isError) {
-      await sansGener($, () =>
-        update($, village, v => {
-          const actif = v.actifs[id]
-          return actif ? modifier(v, id, { taches: tachesApres(actif.taches, outil, args, fait.result) }) : v
-        }),
-      )
-    }
     return fait
   })
 
@@ -649,7 +631,6 @@ export const register: Register = on => {
       const actif = (await read($, village)).actifs[e.agentId]
       if (!actif) return
       await dire($, cleFil(actif.role, actif.cle ?? actif.id), 'agent', e.text)
-      if (e.status === 'completed') await update($, village, v => modifier(v, e.agentId, { estime: 100 }))
       await partir($, [e.agentId])
     })
     return rapport
@@ -771,7 +752,7 @@ export const register: Register = on => {
             <Text bold wrap="truncate-end">{emoji} {lieu} · {nom}</Text>
             <Text wrap="truncate-end">{titre.objet} {titre.titre} · niv. {niveau}</Text>
             <Text dimColor={!cle} wrap="truncate-end">{cle ? l.fait : '💤 au repos'}</Text>
-            <Text color={couleur} wrap="truncate-end">{cle ? `📜 ${cle}  ${fraction(l)}` : ' '}</Text>
+            <Text color={couleur} wrap="truncate-end">{cle ? `📜 ${enTickets(l.tickets)} · ${cle} · au travail…` : ' '}</Text>
           </Box>
         )
       }

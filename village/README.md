@@ -2,7 +2,7 @@
 
 Un village fantasy qui montre en direct ce que font les agents : chacun a son bâtiment, et les tickets voyagent d'une étape à l'autre.
 
-**État : carte cliquable, actions, trajets, niveaux et saisons (lots 1 à 4).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et les tâches faites sur le total.
+**État : carte cliquable, actions, trajets, niveaux et saisons (lots 1 à 4).** Le mod est dans `plugins/equipe-dev-arene`. Il montre qui travaille, sur quel ticket, et combien de tickets chacun a en main.
 Un clic sur un bâtiment ou un ticket ouvre sa fenêtre : discussion avec le Chef ou un agent, état de la veille, contexte du projet.
 On peut y choisir des tickets (Jira ou issues GitHub) et des PR, puis lancer une quête, une relecture ou un test. Chaque envoi montre la commande et attend une confirmation.
 Un wagonnet part à chaque passage d'étape ; un renvoi revient en rouge.
@@ -32,8 +32,7 @@ L'onglet « Chroniques » du Chef garde les quêtes terminées : ticket, date, P
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.
 - Les tickets viennent de la file `equipe-ticket` du projet ouvert.
-- « 3/5 » = étapes finies sur le total. Les agents les annoncent avec `equipe-ticket etape`, sans réglage à faire (il faut equipe-dev 0.11.1 ou plus). Tant qu'un agent n'a rien annoncé, le village montre une estimation d'après ses outils, marquée « ~ » (« ~40% »).
-- Un agent lancé en arrière-plan n'a pas la liste de tâches de Claude Code, même avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (vu sur la 2.1.358). Quand il l'a, elle passe avant ses annonces.
+- Un agent au travail montre le nombre de tickets qu'il a en main et trois points animés, sans réglage à faire. Le village ne compte pas les étapes : un agent en arrière-plan n'a pas la liste de tâches de Claude Code.
 - Tests : `claude plugin test plugins/equipe-dev-arene`. Images : `python village/scripts/images-mod.py plugins/equipe-dev-arene/assets` (demande Pillow).
 
 Le reste du dossier :

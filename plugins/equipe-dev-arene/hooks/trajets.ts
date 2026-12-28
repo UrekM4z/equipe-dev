@@ -177,11 +177,11 @@ export function demonstration(depart: number): Trajet[] {
 }
 
 const TITRES: Record<string, string> = { [DEMO]: 'Connexion par e-mail', [DEMO_2]: 'Bouton export' }
-const SCENES: Record<Exclude<Role, 'lead'>, { action: string; taches: string[] }> = {
-  backend: { action: 'enchante session.py', taches: ['Écrire la route', 'Gérer le jeton expiré', 'Tests du modèle'] },
-  frontend: { action: 'forge BoutonExport.vue', taches: ['Bouton et icône', 'Appel de l’API', 'États de chargement'] },
-  testeur: { action: 'affronte pytest', taches: ['Cas nominal', 'Cas limites', 'Suite complète'] },
-  reviewer: { action: 'note auth.py', taches: ['Lire le diff', 'Sécurité', 'Rapport'] },
+const SCENES: Record<Exclude<Role, 'lead'>, string> = {
+  backend: 'enchante session.py',
+  frontend: 'forge BoutonExport.vue',
+  testeur: 'affronte pytest',
+  reviewer: 'note auth.py',
 }
 export const estDemo = (cle: string) => cle in TITRES
 
@@ -202,9 +202,7 @@ export function avecDemo(v: Village, t: Trafic, maintenant: number): { v: Villag
     tickets.push({ cle, titre, etat: arrive && etape === LIVRE ? 'livre' : 'encours', ordre: 1e6 })
     const role = etape === 1 ? (dernier.metier === 'back' ? 'backend' : 'frontend') : etape === 2 ? 'testeur' : 'reviewer'
     if (!arrive || etape === LIVRE) continue
-    const { action, taches } = SCENES[role]
-    const liste = taches.map((libelle, i) => ({ id: String(i), libelle, etat: i === 0 ? 'faite' as const : i === 1 ? 'encours' as const : 'afaire' as const }))
-    actifs[`${cle}-${role}`] = { id: `${cle}-${role}`, role, mission: titre, cle, action, taches: liste }
+    actifs[`${cle}-${role}`] = { id: `${cle}-${role}`, role, mission: titre, cle, action: SCENES[role] }
   }
   return { v: { ...v, actifs, tickets }, t: { ...t, parcours, suivi: DEMO } }
 }
