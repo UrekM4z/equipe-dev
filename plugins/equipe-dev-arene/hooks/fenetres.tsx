@@ -1,10 +1,11 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Chroniques, Compte, Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
+import type { Chroniques, Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Trafic, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
 import { PAR_PAGE, MAX_QUETES, dateCourte, rolesDe, xpDe } from './chroniques'
 import { CLAIR, DOUX } from './couleurs'
+import { auTravailSvg } from './dessin'
 import { GENERAL, cleFil, explication, sujetsDe } from './discussion'
 import type { Sujet } from './discussion'
 import { dessinFil } from './fil'
@@ -12,7 +13,7 @@ import { bord, panneau, portrait } from './verre'
 import type { Verre } from './verre'
 import { enRoute, etapes, suiviDe } from './trajets'
 import { BADGES, NIVEAU_MAX, PLAFOND_JOUR, badgesDe, jourDe, milliers, niveauDe, titreDe, xpDuJour, xpPour } from './jeu'
-import { ROLES, avancementDe, couper, etapesDe, fraction, lignesTickets } from './etat'
+import { ROLES, activite, couper, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
 export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress' | 'Link'> & { v: Verre }
@@ -80,7 +81,6 @@ function cadre(o: Outils, titre: string, detail: string, g: Gestes, contenu: unk
   ))
 }
 
-const MARQUES: Record<Tache['etat'], string> = { faite: '✅', encours: '▶', afaire: '○' }
 
 function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
   const { Box, Button } = o
@@ -89,7 +89,7 @@ function fenetreAgent(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donn
   const actifs = Object.values(d.v.actifs).filter(a => a.role === f.role)
   const dernier = actifs[actifs.length - 1]
   const repos = f.role === 'lead' ? 'conversation principale' : 'au repos'
-  const detail = `${titreDe(f.role, niveau).titre} · niv. ${niveau} · ${dernier ? couper(etapesDe(dernier), 60) : repos}`
+  const detail = `${titreDe(f.role, niveau).titre} · niv. ${niveau} · ${dernier ? couper(activite(dernier), 60) : repos}`
   const pastille = d.projet.veille?.active && !d.projet.pause ? ' 🟢' : ' ⚪'
   const { demande, ...suite } = f
   const page = () => {
@@ -189,7 +189,7 @@ function pageFiche({ Box, Text, Progress }: Outils, role: Role, d: Donnees) {
 }
 
 function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnees, g: Gestes) {
-  const { Box, Text, Button, Input, Select, Progress } = o
+  const { Box, Text, Button, Input, Select } = o
   const sujets = sujetsDe(f.role, d.v, d.projet.passages)
   // Un agent lancé sans ticket peut en recevoir un ensuite : on le retrouve aussi par son identifiant.
   const sujet = f.sujet ? sujets.find(s => s.id === f.sujet || s.agentId === f.sujet) : sujets[0]
@@ -212,9 +212,7 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
     )
   }
   const choisir = (id: string) => g.ouvrir({ ...f, sujet: id })
-  const actif = sujet.agentId ? d.v.actifs[sujet.agentId] : undefined
   const messages = d.fils[cleFil(f.role, sujet.id)] ?? []
-  const compte = actif && avancementDe(actif)
   return (
     <Box flexDirection="column" gap={0.5}>
       {f.role === 'lead' && sujets.length > 1 && (
@@ -230,15 +228,6 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
               {`${PASTILLE[s.statut]} ${s.libelle}${ETAT[s.statut]}`}
             </Button>
           ))}
-        </Box>
-      )}
-      {actif && compte && (
-        <Box flexDirection="column">
-          <Progress label={titreCompte(compte)} value={compte.faites} max={compte.total} valueText={fraction(compte)} color={ROLES[f.role].couleur} />
-          {actif.taches.slice(0, 4).map(t => (
-            <Text color={t.etat === 'encours' ? CLAIR : DOUX} size="footnote">{MARQUES[t.etat]} {couper(t.libelle, 70)}</Text>
-          ))}
-          {actif.taches.length > 4 && <Text color={DOUX} size="footnote">+ {actif.taches.length - 4} de plus</Text>}
         </Box>
       )}
       {messages.length === 0 && <Text color={DOUX} size="footnote">Aucun message pour l’instant.</Text>}
@@ -338,7 +327,10 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   const roles = (Object.keys(ROLES) as Role[]).filter(r => r !== 'lead' && (presents.some(a => a.role === r) || passes[r]))
   return cadre(o, `📜 ${cle}${pr ? ` · PR #${pr}` : ''}`, couper(ticket?.titre || ligne?.titre || quete?.titre || '', 90), g, (
     <Box flexDirection="column" gap={1}>
-      <Text color={CLAIR}>{ligne ? `${ligne.ou} · ${fraction(ligne)}` : '✅ terminé'}</Text>
+      <Box gap={1}>
+        <Text color={CLAIR}>{ligne ? ligne.ou : '✅ terminé'}</Text>
+        {ligne?.actif && enAction(o, ligne.couleur)}
+      </Box>
       {chemin !== '' && <Text color={DOUX} size="footnote">{chemin}</Text>}
       {quete && gains.length > 0 && <Text color="#fde68a" size="footnote">⭐ {milliers(xpDe(quete))} XP · {gains.join(' · ')}</Text>}
       {renvois > 0 && <Text color="#ff8a80" size="footnote">↩ Renvoyé {renvois} fois</Text>}
@@ -346,7 +338,7 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
         const actif = presents.find(a => a.role === r)
         return (
           <Box justifyContent="space-between" gap={1}>
-            <Text color={ROLES[r].couleur}>{ROLES[r].nom} · {actif ? couper(etapesDe(actif), 50) : 'a terminé'}</Text>
+            <Text color={ROLES[r].couleur}>{ROLES[r].nom} · {actif ? couper(activite(actif), 50) : 'a terminé'}</Text>
             <Button key={`parler-${r}`} onPress={() => g.ouvrir(fenetreDe(r, cle))}>💬 Parler</Button>
           </Box>
         )
@@ -372,21 +364,25 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   ))
 }
 
-const titreCompte = (c: Compte) => (c.estime ? 'Avancement estimé' : 'Tâches')
+/** Trois points animés : quelqu'un travaille. Sans images (terminal), en toutes lettres. */
+const enAction = ({ Text, v: { Svg } }: Outils, couleur: string) =>
+  Svg ? <Svg width={24} height={12} source={auTravailSvg(couleur)} alt="au travail" /> : <Text color={DOUX}>· au travail…</Text>
 
 /** Panneau étroit : le détail des agents au travail, trop long pour les étiquettes de la carte. */
-export function auTravail({ Box, Text, Progress }: Outils, v: Village) {
+export function auTravail(o: Outils, v: Village) {
+  const { Box, Text } = o
   return (
     <Box flexDirection="column" gap={1}>
       <Text weight="semibold">Au travail</Text>
       {Object.values(v.actifs).map(a => {
         const { nom, couleur } = ROLES[a.role]
-        const compte = avancementDe(a)
         return (
           <Box flexDirection="column">
-            <Text color={couleur} weight="semibold">{nom} · {couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 60)}</Text>
-            <Text size="footnote">{couper(etapesDe(a), 90)}</Text>
-            <Progress label={titreCompte(compte)} value={compte.faites} max={compte.total} valueText={fraction(compte)} color={couleur} />
+            <Box gap={1}>
+              <Text color={couleur} weight="semibold">{nom} · {couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 60)}</Text>
+              {enAction(o, couleur)}
+            </Box>
+            <Text size="footnote">{couper(activite(a), 90)}</Text>
           </Box>
         )
       })}
@@ -413,7 +409,10 @@ export function listeTickets(o: Outils, v: Village, trafic: Trafic, g: Gestes, m
         <Button key={`ticket-${l.id}`} plain label={`${l.cle} ${l.titre}`} onPress={() => g.ouvrir(l.agentId ? fenetreDe(l.role, l.agentId) : { type: 'ticket', cle: l.id })}>
           <Box key={`ligne-${l.id}`} justifyContent="space-between" gap={1} paddingX={1} paddingY={0.5} {...bord(o.v.ligne, o.v.bordDoux)} hover={{ backgroundColor: o.v.survol }}>
             <Text color={l.actif || l.id === suivi ? '#fde68a' : CLAIR} weight={l.actif ? 'semibold' : 'regular'} wrap="truncate-end">{l.id === suivi ? '⭐ ' : ''}{l.cle} · {couper(l.titre, 32)}</Text>
-            <Text color={DOUX} wrap="truncate-end">{l.ou} · {fraction(l)}</Text>
+            <Box gap={0.5} flexShrink={0}>
+              <Text color={DOUX} wrap="truncate-end">{l.ou}</Text>
+              {l.actif && enAction(o, l.couleur)}
+            </Box>
           </Box>
         </Button>
       ))}

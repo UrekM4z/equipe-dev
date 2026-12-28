@@ -221,13 +221,4 @@ contient "diagnostic du projet" "issues GitHub (label equipe-dev)" "$("$P/bin/eq
 cp "$P/modeles/arene.json" .claude/arene.json
 oui "un modèle non rempli n'est jamais utilisé tel quel" "" "$(. "$P/scripts/commun.sh"; CONF=.claude/arene.json; cfg .jira.site)$(. "$P/scripts/commun.sh"; CONF=.claude/arene.json; cfg .github.depot)"
 
-echo "— Annoncer une étape au village"
-oui "étape annoncée, même hors d'un dépôt" "ÉTAPE 1/3" "$(cd "$T" && et etape 1/3 "Écrire la route")"
-contient "étape impossible refusée" "étape impossible" "$(et etape 4/3 "x")"
-contient "étape mal écrite refusée" "usage" "$(et etape trois)"
-oui "étape acceptée d'office" allow "$(g backend e1 Bash 'equipe-ticket etape 1/3 "Écrire la route"')"
-oui "sauf suivie d'une autre commande" permis "$(g backend e1 Bash 'equipe-ticket etape 1/3 "x" && rm -r api')"
-oui "sauf avec une commande cachée" permis "$(g backend e1 Bash 'equipe-ticket etape 1/3 "$(rm -r api)"')"
-oui "sauf sur plusieurs lignes" permis "$(g backend e1 Bash $'equipe-ticket etape 1/3 "x"\nrm -r api')"
-
 echo; echo "$OK réussis, $RATE échoués"; [ $RATE = 0 ]

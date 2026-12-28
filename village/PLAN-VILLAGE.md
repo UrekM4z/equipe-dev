@@ -68,7 +68,7 @@ Les agents :
 Skills : `/equipe-dev:feature <demande>` (fait tourner toute l'équipe) et `/equipe-dev:passation`
 (note `docs/PASSATION.md` pour reprendre sur l'autre machine).
 
-**Nouveauté v0.2.0, nécessaire au village :** chaque agent a l'outil `TodoWrite` et la consigne
+**Nouveauté v0.2.0 (le village ne s'en sert plus, voir §8) :** chaque agent a l'outil `TodoWrite` et la consigne
 « commence par lister tes étapes avec l'outil de liste de tâches et coche chaque étape dès qu'elle est
 finie ». C'est ce qui donne le vrai % d'avancement. Si la version de Claude Code nomme l'outil
 autrement (par exemple `TaskCreate`/`TaskUpdate`), adapter `tools:` et la consigne.
@@ -308,12 +308,8 @@ Si une liste de tâches existe, afficher plutôt la tâche en cours (« écrit l
   le ticket prend le numéro `#<n>`. Sinon il prend `#<prochainNumero>`.
 - **Renvoi** : un BLOQUANT renvoie le ticket au réalisateur, ajoute 1 à `renvois` et inscrit au journal
   « 💰 Le Marchand renvoie #42 à l'arbre ». Un `failed` marque le ticket 💥 ; il reste chez l'agent.
-- **% d'avancement** :
-  1. *Source principale* : `TodoWrite` de l'agent, avec `% = tâches terminées / total` et `estime = false`.
-  2. *En arrière-plan* : l'agent n'a pas de liste, il annonce `equipe-ticket etape 1/4 "…"`, lu dans ses commandes Bash.
-  3. *Secours* (marqué `~`) : lecture ~10-30 %, écriture ~30-70 %, tests ~70-95 %, rapport 100 %. Le % ne baisse jamais.
-  4. `lead`/`reviewer` sans liste : lecture ~10-80 %, puis rapport 100 %.
-- **Passage au suivant** : au `completed`, l'anneau passe à 100 %, puis un wagonnet emporte le ticket sur les rails
+- **Au travail** (décidé le 28/12, remplace le % et le « 3/5 ») : le nombre de tickets que l'agent a en main, et trois points animés.
+- **Passage au suivant** : au `completed`, un wagonnet emporte le ticket sur les rails
   jusqu'au bâtiment suivant en environ 1,5 s. Sans animation, il change simplement de bâtiment.
 
 ---
@@ -397,7 +393,7 @@ Le mod lit ce fichier : si on refait le décor, tout se recale tout seul.
   direction (affichées en 84 px). Case = `round(((atan2(-dy/0,53, dx) + 45°) mod 360) / 22,5) mod 16`, dx et dy en px écran.
   Le code de référence est `maquette/rails.py` (voie, wagonnets, parties du décor qui passent devant) ; voyage complet : `maquette/rails.dc.html`.
 - **Panneau « Tickets / PR en cours »** en haut à droite, même verre que les étiquettes (290 px, 7 lignes maximum) :
-  clé, titre, où il est, mini-barre à la couleur de l'agent et tâches faites/total (« 3/5 », « ~ » = estimé).
+  clé, titre, où il est, et trois points animés si un agent y travaille.
   Un clic choisit le ticket suivi, mis en évidence en doré.
 
 ### Animations (toutes coupées si `prefers-reduced-motion`)
@@ -509,9 +505,8 @@ La planche « Village interactif : menus » ne sert plus que de liste des action
   ```
   Lignes de liste : fond blanc à 6 %, coche et bord bleu clair quand elles sont choisies. Bouton principal : verre teinté bleu.
   Étiquettes des personnages (style A « verre », choisi le 22/12, `maquette/etiquette.py`) : verre dépoli comme les
-  fenêtres, anneau = avancement global de l'agent, puis une ligne par ticket (clé, titre, mini-barre, tâches faites « 2/5 »).
-  Un agent peut avoir plusieurs tickets en même temps : 2 lignes affichées au plus, puis « +N autres ». L'avancement
-  s'écrit en tâches faites / total de sa liste ; « ~ » = estimation tant que l'agent n'a pas écrit sa liste.
+  fenêtres, cercle = nombre de tickets de l'agent, puis une ligne par ticket (clé, titre, trois points animés).
+  Un agent peut avoir plusieurs tickets en même temps : 2 lignes affichées au plus, puis « +N autres ».
 - Ouverture : petite apparition de 0,18 s, coupée si l'utilisateur a demandé moins d'animations.
 - Après l'envoi : bandeau en verre en haut au centre (« ✅ Quête lancée : VIL-51, VIL-52… »), fermé par ✕.
 - Si le `Pane` n'accepte pas `backdrop-filter` (voir §3), le même rendu se fait dans `village.html`, sinon un fond
@@ -794,7 +789,7 @@ C'est pour cela que l'on n'utilise pas `isolation: worktree` de Claude Code, qui
 - plusieurs agents du même rôle peuvent être actifs : le ticket d'un agent est dans `<état>/garde/<agentId>` dès sa première écriture (le contenu est la clé) ;
 - `source_tickets` et `github.issues_suivies` s'ajoutent à `<état>/veille.json` ;
 - **liste de tâches** : sur les modèles récents, `TaskCreate`/`TaskUpdate` (et `TodoWrite`) sont absents par défaut, sauf en session d'arrière-plan (`--bg`).
-  Un agent lancé en arrière-plan ne les a pas, même avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` : il annonce ses étapes avec `equipe-ticket etape`, et le village estime tant qu'il n'a rien annoncé. Le mod écoute aussi `TaskCreate`/`TaskUpdate` et `TodoWrite`.
+  Un agent lancé en arrière-plan ne les a pas, même avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Le village ne s'en sert donc pas.
 
 ---
 
@@ -879,7 +874,7 @@ cd blender/scripts
    - une quête lead → backend → testeur → reviewer avec BLOQUANT renvoie le ticket au backend (`renvois` = 1) ;
      sans BLOQUANT, le ticket est livré et `quetesAccomplies` augmente de 1 ;
    - `gh pr create` suivi d'une URL `/pull/57` donne le numéro `#57` au ticket ;
-   - `TodoWrite` avec 5 tâches dont 3 faites donne 60 % (`estime` = false) ; sans liste, le % estimé ne baisse jamais ;
+   - deux agents du même rôle sur deux tickets donnent « 2 » ;
    - 80 XP donnent le niveau 1 ; 2 000 XP donnent le titre Compagnon ; 500 XP gagnés dans la journée n'en comptent que 400 ;
    - le 21 décembre donne Hiver, le 20 mars Printemps, et `/arene saison ete` force Été.
 3. **Test réel** : `/equipe-dev:feature` sur une petite demande d'un projet perso. Comparer le panneau

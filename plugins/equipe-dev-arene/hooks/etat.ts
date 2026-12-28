@@ -1,7 +1,7 @@
 // Règles du village, sans accès au moteur : tout est testable directement.
-import type { Actif, Compte, Role, Tache, Ticket, Village } from '../types'
+import type { Actif, Role, Ticket, Village } from '../types'
 
-export const VIDE: Village = { actifs: {}, tickets: [], avancement: {} }
+export const VIDE: Village = { actifs: {}, tickets: [], derniers: {} }
 
 export const ROLES: Record<Role, { nom: string; lieu: string; emoji: string; couleur: string; sprite: string }> = {
   lead: { nom: 'Chef', lieu: 'Château', emoji: '🏰', couleur: '#60a5fa', sprite: 'chef' },
@@ -50,83 +50,14 @@ export function actionDe(role: Role, outil: string, e: Record<string, unknown>):
   return undefined
 }
 
-const ETATS: Record<string, Tache['etat']> = { pending: 'afaire', in_progress: 'encours', completed: 'faite' }
-
-/** La liste de tâches après un appel réussi à TodoWrite, TaskCreate ou TaskUpdate. */
-export function tachesApres(taches: Tache[], outil: string, e: Record<string, unknown>, resultat: unknown): Tache[] {
-  if (outil === 'TodoWrite' && Array.isArray(e.todos)) {
-    return e.todos.map((t: Record<string, unknown>, i) => ({
-      id: String(i),
-      libelle: texte(t.content),
-      etat: ETATS[texte(t.status)] ?? 'afaire',
-    }))
-  }
-  if (outil === 'TaskCreate') {
-    const id = (resultat as { task?: { id?: unknown } } | undefined)?.task?.id
-    if (id === undefined) return taches
-    return [...taches.filter(t => t.id !== String(id)), { id: String(id), libelle: texte(e.subject), etat: 'afaire' }]
-  }
-  if (outil === 'TaskUpdate') {
-    if ((resultat as { success?: boolean } | undefined)?.success === false) return taches
-    const id = String(e.taskId)
-    if (e.status === 'deleted') return taches.filter(t => t.id !== id)
-    return taches.map(t =>
-      t.id === id ? { ...t, libelle: texte(e.subject) || t.libelle, etat: ETATS[texte(e.status)] ?? t.etat } : t,
-    )
-  }
-  return taches
-}
-
-export const compter = (taches: readonly Tache[]) => ({
-  faites: taches.filter(t => t.etat === 'faite').length,
-  total: taches.length,
-})
-
-/** L'étape qu'un agent annonce avec `equipe-ticket etape 1/4 "Écrire la route"` ; la dernière si la commande en a plusieurs. */
-export function etapeDans(commande: string): Actif['etape'] {
-  const vues = [...commande.matchAll(/(?:^|[\s;&|/\\])equipe-ticket["']?\s+etape\s+(\d{1,3})\/(\d{1,3})(?!\d)(?:[ \t]+(?:"([^"]*)"|'([^']*)'))?/g)]
-  const vue = vues[vues.length - 1]
-  const total = Number(vue?.[2])
-  if (!vue || !total) return undefined
-  return { faites: Math.min(Number(vue[1]), total), total, libelle: (vue[3] ?? vue[4] ?? '').trim() }
-}
-
-const DEPART = 10
-/** L'avancement deviné après un outil : lecture, écriture, puis tests. Il avance de moins en moins vite et ne baisse jamais. */
-export function estimer(role: Role, avant: number | undefined, outil: string, e: Record<string, unknown>): number {
-  const [debut, fin] =
-    outil === 'Edit' || outil === 'Write' || outil === 'NotebookEdit' ? [30, 70]
-    : outil.includes('playwright') || (outil === 'Bash' && TESTS.test(texte(e.command))) ? [70, 95]
-    : [DEPART, role === 'lead' || role === 'reviewer' ? 80 : 30]
-  const depuis = Math.max(avant ?? DEPART, debut)
-  return depuis >= fin ? depuis : Math.min(fin, Math.ceil(depuis + (fin - depuis) * 0.15))
-}
-
-/** Où en est un agent : sa liste de tâches, sinon l'étape qu'il annonce, sinon une estimation. */
-export function avancementDe(a: Actif): Compte {
-  if (a.taches.length > 0) return compter(a.taches)
-  if (a.etape) return { faites: a.etape.faites, total: a.etape.total }
-  return { faites: a.estime ?? DEPART, total: 100, estime: true }
-}
-
-/** L'avancement de plusieurs agents : la somme de leurs étapes, ou la moyenne si l'un d'eux est estimé. */
-export function cumuler(actifs: readonly Actif[]): Compte {
-  const comptes = actifs.map(avancementDe)
-  if (!comptes.some(c => c.estime)) {
-    return { faites: comptes.reduce((s, c) => s + c.faites, 0), total: comptes.reduce((s, c) => s + c.total, 0) }
-  }
-  const parts = comptes.reduce((s, c) => s + c.faites / c.total, 0)
-  return { faites: Math.round((100 * parts) / comptes.length), total: 100, estime: true }
-}
-
 /** Change un agent actif ; rend le même village si rien n'a bougé, pour ne pas redessiner. */
 export function modifier(v: Village, id: string, changement: Partial<Actif>): Village {
   const actif = v.actifs[id]
   if (!actif) return v
   const suivant = { ...actif, ...changement }
   if (JSON.stringify(suivant) === JSON.stringify(actif)) return v
-  const avancement = suivant.cle ? { ...v.avancement, [suivant.cle]: { role: suivant.role, ...avancementDe(suivant) } } : v.avancement
-  return { ...v, actifs: { ...v.actifs, [id]: suivant }, avancement }
+  const derniers = suivant.cle ? { ...v.derniers, [suivant.cle]: suivant.role } : v.derniers
+  return { ...v, actifs: { ...v.actifs, [id]: suivant }, derniers }
 }
 
 export function retirer(v: Village, ids: readonly string[]): Village {
@@ -157,10 +88,9 @@ export function lireTickets(json: string): Ticket[] | undefined {
 export type LigneAgent = {
   role: Role
   actifs: Actif[]
-  faites: number
-  total: number
-  estime?: true
-  /** La tâche en cours, sinon l'action, sinon la mission. */
+  /** Tickets en main ; un agent sans ticket compte pour un. */
+  tickets: number
+  /** L'action en cours, sinon la mission. */
   fait: string
 }
 export type LigneTicket = {
@@ -173,19 +103,16 @@ export type LigneTicket = {
   titre: string
   ou: string
   couleur: string
-  faites: number
-  total: number
-  estime?: true
   actif: boolean
 }
 
-export const etapesDe = (a: Actif) => a.taches.find(t => t.etat === 'encours')?.libelle || a.etape?.libelle || a.action || a.mission
+export const activite = (a: Actif) => a.action || a.mission
 
 export function lignesAgents(v: Village): LigneAgent[] {
   return NOMS_ROLES.map(role => {
     const actifs = Object.values(v.actifs).filter(a => a.role === role)
     const dernier = actifs[actifs.length - 1]
-    return { role, actifs, ...cumuler(actifs), fait: dernier ? etapesDe(dernier) : 'au repos' }
+    return { role, actifs, tickets: new Set(actifs.map(a => a.cle ?? a.id)).size, fait: dernier ? activite(dernier) : 'au repos' }
   })
 }
 
@@ -206,9 +133,7 @@ export function lignesTickets(v: Village, routes: Record<string, string> = {}): 
   const file = connus.map(t => {
     const chez = actifs.filter(a => a.cle === t.cle)
     const dernier = chez[chez.length - 1]
-    const suivi = v.avancement[t.cle]
-    const compte = dernier ? cumuler(chez) : (suivi ?? { faites: 0, total: 0 })
-    const role = dernier?.role ?? suivi?.role
+    const role = dernier?.role ?? v.derniers[t.cle]
     return {
       id: t.cle,
       role: role ?? 'lead',
@@ -216,9 +141,6 @@ export function lignesTickets(v: Village, routes: Record<string, string> = {}): 
       titre: t.titre,
       ou: routes[t.cle] ? `🛤️ ${routes[t.cle]}` : dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (REPOS[t.etat] ?? t.etat),
       couleur: role ? ROLES[role].couleur : '#9fb3cf',
-      faites: compte.faites,
-      total: compte.total,
-      ...(compte.estime ? { estime: compte.estime } : {}),
       actif: chez.length > 0,
       rang: chez.length > 0 ? 0 : (RANG[t.etat] ?? 9),
     }
@@ -234,7 +156,6 @@ export function lignesTickets(v: Village, routes: Record<string, string> = {}): 
       titre: a.mission,
       ou: `${ROLES[a.role].emoji} ${ROLES[a.role].lieu}`,
       couleur: ROLES[a.role].couleur,
-      ...avancementDe(a),
       actif: true,
       rang: 0,
     }))
@@ -242,7 +163,7 @@ export function lignesTickets(v: Village, routes: Record<string, string> = {}): 
 }
 
 export const livres = (v: Village) => v.tickets.filter(t => t.etat === 'livre' || t.etat === 'termine').length
-export const fraction = (l: Compte) => (l.total === 0 ? '–' : l.estime ? `~${l.faites}%` : `${l.faites}/${l.total}`)
+export const enTickets = (n: number) => `${n} ticket${n > 1 ? 's' : ''}`
 export function couper(s: string, max: number): string {
   const lettres = [...s.replace(/\s+/g, ' ').trim()]
   return lettres.length > max ? `${lettres.slice(0, max - 1).join('')}…` : lettres.join('')

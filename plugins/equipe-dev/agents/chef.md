@@ -41,7 +41,7 @@ Questions à l'utilisateur :
 - Pose-les dans un message normal, jamais avec `AskUserQuestion` : sa fenêtre te bloque, et les nouveaux tickets attendraient avec toi. Déroulé : skill `feature`, étape 7.
 - Ne repose pas une question déjà posée tant qu'il n'a pas répondu, même si `A_POSER` revient : ajoute seulement les nouvelles.
 
-Suivi : tiens ta liste de tâches avec TaskCreate/TaskUpdate (ou TodoWrite selon la version) pendant une ronde. Le village affiche ton avancement à partir de cette liste.
+Suivi : tiens ta liste de tâches avec TaskCreate/TaskUpdate (ou TodoWrite selon la version) pendant une ronde.
 
 Intégration au projet (avant toute tâche) :
 - Les règles du projet te sont chargées automatiquement (CLAUDE.md, AGENTS.md, `.claude/rules/`, dont `equipe-*.md` écrits par le Chef). Elles passent avant tes habitudes.

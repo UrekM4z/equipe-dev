@@ -16,7 +16,7 @@ import {
 import { ambiance, auras, eclat } from './magie'
 import { ALERTE_VIDE, dangers, enClair, eteindre, lireAlerte } from './incident'
 import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
-import { ROLES, VIDE, cleDans, cumuler, estimer, etapeDans, fraction, lignesTickets, lireTickets, tachesApres, NOMS_ROLES } from './etat'
+import { ROLES, VIDE, cleDans, lignesAgents, lignesTickets, lireTickets, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -114,12 +114,7 @@ function monde(on: On, fichiers: Record<string, string> = {}) {
     return { model: 'm', agentId: id }
   })
   on('agent.report', (_, e) => ({ text: e.text }))
-  let taches = 0
-  on('tool.call', (_, e) => {
-    if (e.tool === 'TaskCreate') return { result: { task: { id: String(++taches), subject: e.subject } } }
-    if (e.tool === 'TaskUpdate') return { result: { success: true, taskId: e.taskId, updatedFields: [] } }
-    return { result: {} }
-  })
+  on('tool.call', () => ({ result: {} }))
   return { agents, ouverts, places, lus, verrou, tous, horloge, envois, garde, toasts }
 }
 const DEMARRAGE = { cwd: '/projet', surface: 'desktop', isInteractive: true } as const
@@ -141,20 +136,16 @@ async function lire($: Moteur, surface: 'terminal' | 'desktop' | 'vscode' | 'mob
   return morceaux.join('\n')
 }
 
-test('un agent de l’équipe apparaît avec son ticket et ses tâches, partout', async ($, on) => {
+test('un agent de l’équipe apparaît avec son ticket et ce qu’il fait, partout', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
   await lancer($, 'equipe-dev:backend', 'Écrire la connexion', 'CLE=VIL-1')
   expect(m.ouverts).toEqual(['village'])
-  await $.tool.call({ tool: 'TaskCreate', subject: 'Modèle', description: '', agentId: 'a1' })
-  await $.tool.call({ tool: 'TaskCreate', subject: 'Route', description: '', agentId: 'a1' })
-  await $.tool.call({ tool: 'TaskUpdate', taskId: '1', status: 'completed', agentId: 'a1' })
-  await $.tool.call({ tool: 'TaskUpdate', taskId: '2', status: 'in_progress', agentId: 'a1' })
+  await $.tool.call({ tool: 'Read', file_path: '/projet/route.py', agentId: 'a1' })
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const vu = await lire($, surface)
     expect(vu).toContain('VIL-1')
-    expect(vu).toContain('1/2')
-    expect(vu).toContain('Route')
+    expect(vu).toContain('lit route.py')
     expect(vu).toContain('en attente')
     expect(vu).not.toContain('VIL-0')
   }
@@ -171,55 +162,38 @@ test('les autres agents et la boucle principale sont ignorés', async ($, on) =>
   expect(await lire($, 'terminal')).toContain('0 en cours')
 })
 
-test('un agent qui finit quitte le village, son avancement reste sur le ticket', async ($, on) => {
+test('un agent qui finit quitte le village, son ticket reste entre deux étapes', async ($, on) => {
   monde(on)
   await $.session.start(DEMARRAGE)
   await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
-  await $.tool.call({
-    tool: 'TodoWrite', agentId: 'a1',
-    todos: [{ content: 'A', status: 'completed', activeForm: 'A' }, { content: 'B', status: 'pending', activeForm: 'B' }],
-  })
   await $.agent.report(rapport('a1'))
   const vu = await lire($, 'terminal')
   expect(vu).toContain('0 en cours')
-  expect(vu).toContain('entre deux étapes · 1/2')
+  expect(vu).toContain('entre deux étapes')
 })
 
-test('sans liste de tâches, une estimation puis les étapes annoncées, jamais « – »', async ($, on) => {
+test('chaque agent montre son nombre de tickets et trois points animés tant qu’il travaille', async ($, on) => {
   monde(on)
   await $.session.start(DEMARRAGE)
+  expect(await lire($, 'desktop')).not.toContain('class="point"')
   await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) expect(await lire($, surface)).toContain('~10%')
-  await $.tool.call({ tool: 'Edit', file_path: '/projet/a.py', old_string: 'a', new_string: 'b', agentId: 'a1' })
-  expect(await lire($, 'terminal')).toContain('~36%')
-  await $.tool.call({ tool: 'Bash', command: 'equipe-ticket etape 1/3 "Écrire la route"', agentId: 'a1' })
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
-    const vu = await lire($, surface)
-    expect(vu).toContain('1/3')
-    expect(vu).toContain('Écrire la route')
-    expect(vu).not.toContain('~')
+  await lancer($, 'equipe-dev:backend', 'Export', 'VIL-2')
+  expect(await lire($, 'terminal')).toContain('2 tickets · VIL-1, VIL-2 · au travail…')
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    for (const largeur of [60, 140]) expect(await lire($, surface, largeur)).toContain('class="point"')
   }
   await $.agent.report(rapport('a1'))
-  expect(await lire($, 'terminal')).toContain('entre deux étapes · 1/3')
+  expect(await lire($, 'terminal')).toContain('1 ticket · VIL-2 · au travail…')
+  await $.agent.report(rapport('a2'))
+  expect(await lire($, 'desktop')).not.toContain('class="point"')
 })
 
-test('règles : étape annoncée et estimation', () => {
-  expect(etapeDans('equipe-ticket etape 0/1 "Corriger"')).toEqual({ faites: 0, total: 1, libelle: 'Corriger' })
-  expect(etapeDans('/c/plugins/bin/equipe-ticket etape 2/4')).toEqual({ faites: 2, total: 4, libelle: '' })
-  expect(etapeDans('equipe-ticket etape 9/4 "x"')?.faites).toBe(4)
-  for (const rien of ['equipe-ticket etape 1/0', 'equipe-ticket liste', 'mon-equipe-ticket etape 1/2', 'ls 1/2']) expect(etapeDans(rien)).toBeUndefined()
-
-  let p = estimer('backend', undefined, 'Read', {})
-  for (let i = 0; i < 50; i++) p = estimer('backend', p, 'Read', {})
-  expect(p).toBe(30)
-  p = estimer('backend', p, 'Bash', { command: 'npm test' })
-  expect(p > 70 && p < 95).toBe(true)
-  expect(estimer('backend', p, 'Edit', {})).toBe(p)
-
-  const agent = { id: 'a', role: 'backend' as const, mission: '', action: '', taches: [] }
-  expect(fraction(cumuler([{ ...agent, etape: { faites: 1, total: 2, libelle: '' } }, { ...agent, etape: { faites: 0, total: 3, libelle: '' } }]))).toBe('1/5')
-  expect(fraction(cumuler([{ ...agent, etape: { faites: 1, total: 2, libelle: '' } }, { ...agent, estime: 30 }]))).toBe('~40%')
-  expect(fraction(cumuler([]))).toBe('–')
+test('règles : un ticket partagé compte une fois, une mission hors file compte pour un', () => {
+  const agent = (id: string, cle?: string) => ({ [id]: { id, role: 'backend' as const, mission: '', action: '', ...(cle ? { cle } : {}) } })
+  const compte = (actifs: Record<string, unknown>) => lignesAgents({ ...VIDE, actifs: actifs as never }).find(l => l.role === 'backend')?.tickets
+  expect(compte({})).toBe(0)
+  expect(compte({ ...agent('a', 'VIL-1'), ...agent('b', 'VIL-1') })).toBe(1)
+  expect(compte({ ...agent('a', 'VIL-1'), ...agent('b', 'VIL-2'), ...agent('c') })).toBe(3)
 })
 
 test('la garde donne le ticket, et un agent tué sans rapport disparaît', async ($, on) => {
@@ -228,7 +202,7 @@ test('la garde donne le ticket, et un agent tué sans rapport disparaît', async
   await lancer($, 'equipe-dev:testeur', 'Tester')
   m.tous['/maison/.claude/arene/projets/moi_village/garde/a1'] = 'VIL-2'
   await m.horloge.advance(2000)
-  expect(await lire($, 'terminal')).toContain('📜 VIL-2')
+  expect(await lire($, 'terminal')).toContain('📜 1 ticket · VIL-2')
   const agent = m.agents[0]
   if (agent) agent.status = 'killed'
   await m.horloge.advance(2000)
@@ -244,13 +218,13 @@ test('un agent déjà parti quand le mod se charge est rattrapé', async ($, on)
 })
 
 test('un outil refusé reste refusé et ne compte pas', async ($, on) => {
-  on('tool.call', { tool: 'TaskCreate' }, () => ({ deny: 'non' }))
+  on('tool.call', { tool: 'Edit' }, () => ({ deny: 'non' }))
   monde(on)
   await $.session.start(DEMARRAGE)
-  await lancer($, 'equipe-dev:lead', 'Plan')
-  const r = await $.tool.call({ tool: 'TaskCreate', subject: 'X', description: '', agentId: 'a1' })
+  await lancer($, 'equipe-dev:backend', 'Route')
+  const r = await $.tool.call({ tool: 'Edit', file_path: '/projet/a.py', old_string: 'a', new_string: 'b', agentId: 'a1' })
   expect(r.deny).toBe('non')
-  expect(await lire($, 'terminal')).not.toContain('0/1')
+  expect(await lire($, 'terminal')).toContain('⭐ 0 XP')
 })
 
 test('une file illisible ne casse rien', async ($, on) => {
@@ -273,15 +247,12 @@ test('règles : clé, tâches, file, dessin', () => {
   expect(cleDans('/p/.claude/worktrees/autre/a.ts', tickets)).toBeUndefined()
   expect(lignesTickets({ ...VIDE, tickets: [{ cle: 'VIL-1', titre: '', etat: 'livre', ordre: 1, pr: 12 }] })[0]?.cle).toBe('VIL-1 #12')
   expect(lireTickets('[]')).toBeUndefined()
-  const une = tachesApres([], 'TaskCreate', { subject: 'A' }, { task: { id: '7' } })
-  expect(tachesApres(une, 'TaskUpdate', { taskId: '7', status: 'deleted' }, { success: true })).toEqual([])
-  expect(tachesApres(une, 'TaskUpdate', { taskId: '7', status: 'completed' }, { success: false })).toEqual(une)
   expect(lignesTickets({ ...VIDE, tickets }).map(t => t.cle)).toEqual(['VIL-1', 'VIL-2'])
 
   // Les cinq agents au travail, avec des images de la taille réelle : le dessin tient dans la limite du moteur.
   const actifs = Object.fromEntries(
     (['lead', 'frontend', 'backend', 'testeur', 'reviewer'] as const).map(role => [
-      role, { id: role, role, mission: '<b>&"\u0007 piège', action: '', taches: [] },
+      role, { id: role, role, mission: '<b>&"\u0007 piège', action: '' },
     ]),
   )
   const images: Record<string, string> = {}
@@ -692,7 +663,7 @@ test('un seul bouton Envoyer : le champ n’en demande pas un second à l’app'
 })
 
 const ticket = (etat = 'encours', cle = 'VIL-1') => ({ cle, titre: 'Connexion', etat, ordre: 1 })
-const chez = (role: 'backend' | 'frontend' | 'testeur' | 'reviewer', id = role as string, cle = 'VIL-1') => ({ [id]: { id, role, mission: '', action: '', taches: [], cle } })
+const chez = (role: 'backend' | 'frontend' | 'testeur' | 'reviewer', id = role as string, cle = 'VIL-1') => ({ [id]: { id, role, mission: '', action: '', cle } })
 const lu = (t: typeof TRAFIC_VIDE) => t.enCours.map(x => `${x.metier}:${x.legs.map(l => (l.retour ? '-' : '') + l.route).join(',')}`)
 
 test('règles : un ticket back et front traverse le village, revient, puis est livré', () => {
@@ -786,7 +757,7 @@ test('la lave, les feux et les lumières sont animés, la lueur du survol épous
   expect(arbre).not.toContain('8fc2ff')
 })
 
-test('règles : les étiquettes sont en verre, avec portrait au repos et avancement au travail', () => {
+test('règles : les étiquettes sont en verre, avec portrait au repos et nombre de tickets au travail', () => {
   const images = { flou: 'FLOU', chef: 'CHEF', forgeron: 'FORGE' }
   const repos = vie(VIDE, images, 1920, PROFIL_VIDE)
   expect(repos.split('href="#flou"').length - 1).toBe(5)
@@ -846,7 +817,7 @@ test('sans ticket, un bouton lance un exemple complet qui ne touche à rien', as
   await ui.press({ key: 'ticket-DEMO-1' })
   expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeUndefined()
   await m.horloge.advance(TRONCON * 1.5)
-  expect(await textes(ui)).toContain('🌳 Arbre · 1/3')
+  expect(await textes(ui)).toContain('🌳 Arbre')
   await ui.press({ key: 'zone-backend-2' })
   expect(await ui.find({ type: 'Input' })).toBeUndefined()
   await ui.press({ key: 'fermer' })

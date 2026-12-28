@@ -1,7 +1,7 @@
 // Le village en SVG. Les positions sont celles du cadre 1080 × 780 de maquette/village.html ; en plein écran, la vallée déborde de 153 de chaque côté.
 // Deux dessins superposés : le décor, qui ne change jamais, et la vie du village, redessinée à chaque événement.
-import type { Compte, Profil, Role, Village } from '../types'
-import { ROLES, avancementDe, couper, etapesDe, fraction, lignesAgents, livres } from './etat'
+import type { Profil, Role, Village } from '../types'
+import { ROLES, activite, couper, enTickets, lignesAgents, livres } from './etat'
 import type { LigneAgent } from './etat'
 import { niveauDe, titreDe } from './jeu'
 
@@ -82,20 +82,23 @@ export const flou = (images: Record<string, string>, plus = '') =>
 export const REFLET = '<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/>'
 export const VOILE = 'fill="#0c1428" fill-opacity=".52"'
 
-function anneau(cx: number, cy: number, r: number, couleur: string, l: Compte) {
-  const tour = 2 * Math.PI * r
-  const part = l.total > 0 ? l.faites / l.total : 0
-  return (
-    `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#0a101e" fill-opacity=".6" stroke="#fff" stroke-opacity=".18" stroke-width="${n(r / 3.5)}"/>` +
-    (part > 0
-      ? `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="none" stroke="${couleur}" stroke-width="${n(r / 3.5)}" stroke-dasharray="${n(tour * part)} ${n(tour)}" transform="rotate(-90 ${n(cx)} ${n(cy)})"/>`
-      : '') +
-    txt(cx, cy + r * 0.24, r * (l.estime ? 0.6 : 0.68), fraction(l), 'fill="#fff" font-weight="700" text-anchor="middle"')
-  )
-}
+/** Le nombre de tickets de l'agent, dans un cercle de sa couleur. */
+const compteur = (cx: number, cy: number, r: number, couleur: string, tickets: number) =>
+  `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#0a101e" fill-opacity=".6" stroke="${couleur}" stroke-width="${n(r / 3.5)}"/>` +
+  txt(cx, cy + r * 0.36, r, String(tickets), 'fill="#fff" font-weight="700" text-anchor="middle"')
+
+/** Trois points qui sautent l'un après l'autre : l'agent travaille. `x` est le bord gauche, `r` le rayon d'un point. */
+const points = (x: number, y: number, r: number, couleur: string) =>
+  [0, 1, 2].map(i => `<circle class="point" style="animation-delay:${i * 0.16}s" cx="${n(x + r + i * 3.4 * r)}" cy="${n(y)}" r="${n(r)}" fill="${couleur}"/>`).join('')
+const STYLE_POINTS =
+  '@keyframes point{0%,60%,100%{transform:none;opacity:.45}30%{transform:translateY(-45%);opacity:1}}.point{transform-box:fill-box;animation:point 1.2s ease-in-out infinite}'
+const POINTS_FIXES = '@media (prefers-reduced-motion:reduce){.point{animation:none}}'
+/** Les mêmes, seuls, pour les listes et les fenêtres. */
+export const auTravailSvg = (couleur: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12" viewBox="0 0 24 12"><style>${STYLE_POINTS}${POINTS_FIXES}</style>${points(1.5, 7, 2.3, couleur)}</svg>`
 
 type Morceau = { s: string; plus: string }
-type Ligne = { texte: Morceau[]; barre?: Compte }
+type Ligne = { texte: Morceau[]; points?: true }
 const BLANC = 'fill="#fff" font-weight="700"'
 
 /** L'étiquette d'un agent, en verre comme dans maquette/etiquette.py. `k` grossit le texte quand le panneau est étroit. */
@@ -112,7 +115,7 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
       texte: [
         { s: nom, plus: BLANC },
         { s: compact ? ` ⭐${niveau}` : ` · ${titre.titre} · niv. ${niveau}`, plus: doux },
-        ...(!compact && l.actifs.length > 1 ? [{ s: ` · ${l.actifs.length} tickets`, plus: 'fill="#fff" font-weight="500"' }] : []),
+        ...(!compact && l.tickets > 1 ? [{ s: ` · ${enTickets(l.tickets)}`, plus: 'fill="#fff" font-weight="500"' }] : []),
       ],
     },
   ]
@@ -123,23 +126,23 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
     for (const a of montres) {
       const teinte = a.cle && a.cle === suivi ? '#fde68a' : '#fff'
       const cle = { s: a.cle ?? couper(a.mission, compact ? 12 : 26), plus: `fill="${teinte}" font-weight="700"` }
-      lignes.push(compact ? { texte: [cle] } : { texte: a.cle ? [cle, { s: `  ${couper(a.mission, 20)}`, plus: `fill="${teinte}" fill-opacity=".92"` }] : [cle], barre: avancementDe(a) })
+      lignes.push({ points: true, texte: compact || !a.cle ? [cle] : [cle, { s: `  ${couper(a.mission, 20)}`, plus: `fill="${teinte}" fill-opacity=".92"` }] })
     }
     const reste = l.actifs.length - montres.length
-    if (reste > 0) lignes.push({ texte: [{ s: montres.length ? `+ ${reste} autre${reste > 1 ? 's' : ''}` : `${reste} missions`, plus: doux }] })
+    if (reste > 0) lignes.push({ ...(montres.length ? {} : { points: true }), texte: [{ s: montres.length ? `+ ${reste} autre${reste > 1 ? 's' : ''}` : `${reste} missions`, plus: doux }] })
   }
   const r = 15 * k
   const gauche = 7 * k + 2 * r + 8 * k
-  const w = gauche + Math.max(...lignes.map(i => i.texte.reduce((somme, m) => somme + large(m.s, t), 0) + (i.barre ? 86 * k : 0))) + 11 * k
+  const w = gauche + Math.max(...lignes.map(i => i.texte.reduce((somme, m) => somme + large(m.s, t), 0) + (i.points ? 30 * k : 0))) + 11 * k
   const h = Math.max(lignes.length * t * 1.4 + 9 * k, 2 * r + 10 * k)
   const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
   const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
   const cadreDe = `x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(16 * k, h / 2))}"`
   const [cx, cy] = [x + 7 * k + r, y + h / 2]
   const image = images[sprite]
-  // Au repos, son portrait ; au travail, l'avancement. La couleur de son titre cerne le portrait.
+  // Au repos, son portrait ; au travail, le nombre de ses tickets. La couleur de son titre cerne le portrait.
   const rond = occupe
-    ? anneau(cx, cy, r - 2 * k, couleur, l)
+    ? compteur(cx, cy, r - 2 * k, couleur, l.tickets)
     : `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#fff" fill-opacity=".16" stroke="${titre.couleur ?? '#fff'}" stroke-opacity="${titre.couleur ? 0.9 : 0.3}"/>` +
       (image ? `<clipPath id="p-${l.role}"><circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r - 0.5)}"/></clipPath><image clip-path="url(#p-${l.role})" x="${n(cx - r * 1.6)}" y="${n(cy - r * 1.65)}" width="${n(r * 3.2)}" height="${n(r * 3.2)}" href="data:image/webp;base64,${image}"/>` : '')
   const haut = y + (h - lignes.length * t * 1.4) / 2
@@ -153,16 +156,12 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
         const droite = x + w - 11 * k
         return (
           `<text xml:space="preserve" x="${n(x + gauche)}" y="${n(base)}" font-size="${n(t)}">${ligne.texte.map(m => `<tspan ${m.plus}>${xml(m.s)}</tspan>`).join('')}</text>` +
-          (ligne.barre ? jauge(droite - 74 * k, base - 4 * k, 38 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
+          (ligne.points ? points(droite - 19 * k, base - 3.5 * k, 2.2 * k, couleur) : '')
         )
       })
       .join('')
   )
 }
-
-const jauge = (x: number, y: number, w: number, h: number, couleur: string, l: Compte) =>
-  `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" fill="#fff" fill-opacity=".2"/>` +
-  (l.faites > 0 ? `<rect x="${n(x)}" y="${n(y)}" width="${n((w * l.faites) / l.total)}" height="${n(h)}" rx="${n(h / 2)}" fill="${couleur}"/>` : '')
 
 function personnage(l: LigneAgent, images: Record<string, string>, anime: boolean): string {
   const { x, y, px, py } = PLACES[l.role]
@@ -185,6 +184,7 @@ const STYLE =
   '@keyframes travail{to{transform:translateX(-672px)}}.travail{animation:travail .9s steps(8) infinite}' +
   '@keyframes repos{50%{transform:translateY(-2px)}}.repos{animation:repos 3s ease-in-out infinite}' +
   '@keyframes halo{50%{opacity:.55}}.halo{animation:halo 2.4s ease-in-out infinite}' +
+  STYLE_POINTS + POINTS_FIXES +
   '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo{animation:none}}</style>'
 
 /** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
@@ -252,5 +252,5 @@ export const grossir = (largeur: number) => (estCompact(largeur) ? Math.min(2.1,
 /** Le village en une phrase, pour un lecteur d'écran. */
 export const resume = (v: Village) =>
   lignesAgents(v)
-    .map(l => `${ROLES[l.role].nom} : ${l.actifs.map(a => `${a.cle ?? a.mission}, ${etapesDe(a)}, ${fraction(avancementDe(a))}`).join(' ; ') || 'au repos'}`)
+    .map(l => `${ROLES[l.role].nom} : ${l.actifs.map(a => `${a.cle ?? a.mission}, ${activite(a)}`).join(' ; ') || 'au repos'}`)
     .join('. ')
