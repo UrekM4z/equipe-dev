@@ -70,7 +70,7 @@ Par défaut, chaque plan attend quand même ton accord. Pour que le Chef enchaî
 | `worktrees.preparer` | commande lancée dans chaque nouvelle copie (`npm ci`, `uv sync`…) |
 | `ronde.parallele`, `ronde.plafond_jour` | tickets en même temps, nouveaux tickets par jour |
 
-`equipe-diagnostic` dit ce qui manque. Pour voir l'avancement par tâches sur les modèles récents, démarre avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1 claude`.
+`equipe-diagnostic` dit ce qui manque.
 
 ## Commandes
 

@@ -15,6 +15,11 @@ eval "$(jq -r '@sh "TYPE=\(.agent_type // "" | tostring) ID=\(.agent_id // "" | 
 ID=${ID//[^A-Za-z0-9_-]/}
 case "$TYPE" in equipe-dev:backend|equipe-dev:frontend|equipe-dev:testeur|equipe-dev:reviewer|equipe-dev:lead) ;; *) exit 0;; esac
 [ -n "$ID" ] || exit 0
+# Annoncer son étape n'écrit rien : accepté d'office, mais seulement si la commande ne fait que ça.
+ETAPE='^equipe-ticket etape [0-9]{1,3}/[0-9]{1,3}( "[^"$`\]*")?$'
+if [ "$EVENEMENT" = "PreToolUse" ] && [ "$OUTIL" = "Bash" ] && [[ "$C" != *$'\n'* && "$C" =~ $ETAPE ]]; then
+  echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": "annonce une étape au village"}}'; exit 0
+fi
 # Une commande sans git ni gh n'est jamais refusée : inutile de charger le projet
 if [ "$OUTIL" = "Bash" ]; then case "$C" in *git*|*gh*) ;; *) exit 0;; esac; fi
 [ -d "$CWD" ] && cd "$CWD"

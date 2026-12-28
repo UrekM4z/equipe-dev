@@ -1,7 +1,7 @@
 // Les fenêtres du village et ses éléments cliquables. Aucun accès au moteur ici : tout passe par `Gestes`.
 import type { Elements } from 'claude-code'
 
-import type { Chroniques, Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
+import type { Chroniques, Compte, Demande, Fenetre, Fils, Message, Onglet, Profil, Projet, Role, Sources, Tache, Trafic, Village } from '../types'
 import { confirmation, demandeEssai, demandeRelecture, demandeValidation, pagePrs, pageQuetes, pageTests } from './choix'
 import { PAR_PAGE, MAX_QUETES, dateCourte, rolesDe, xpDe } from './chroniques'
 import { CLAIR, DOUX } from './couleurs'
@@ -12,7 +12,7 @@ import { bord, panneau, portrait } from './verre'
 import type { Verre } from './verre'
 import { enRoute, etapes, suiviDe } from './trajets'
 import { BADGES, NIVEAU_MAX, PLAFOND_JOUR, badgesDe, jourDe, milliers, niveauDe, titreDe, xpDuJour, xpPour } from './jeu'
-import { ROLES, compter, couper, etapesDe, fraction, lignesTickets } from './etat'
+import { ROLES, avancementDe, couper, etapesDe, fraction, lignesTickets } from './etat'
 
 /** Ce que les quatre surfaces ont en commun. */
 export type Outils = Pick<Elements['mobile'], 'Box' | 'Text' | 'Button' | 'Input' | 'Select' | 'Progress' | 'Link'> & { v: Verre }
@@ -214,7 +214,7 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
   const choisir = (id: string) => g.ouvrir({ ...f, sujet: id })
   const actif = sujet.agentId ? d.v.actifs[sujet.agentId] : undefined
   const messages = d.fils[cleFil(f.role, sujet.id)] ?? []
-  const compte = actif && compter(actif.taches)
+  const compte = actif && avancementDe(actif)
   return (
     <Box flexDirection="column" gap={0.5}>
       {f.role === 'lead' && sujets.length > 1 && (
@@ -232,9 +232,9 @@ function discussion(o: Outils, f: Extract<Fenetre, { type: 'agent' }>, d: Donnee
           ))}
         </Box>
       )}
-      {actif && compte && compte.total > 0 && (
+      {actif && compte && (
         <Box flexDirection="column">
-          <Progress label="Tâches" value={compte.faites} max={compte.total} valueText={fraction(compte)} color={ROLES[f.role].couleur} />
+          <Progress label={titreCompte(compte)} value={compte.faites} max={compte.total} valueText={fraction(compte)} color={ROLES[f.role].couleur} />
           {actif.taches.slice(0, 4).map(t => (
             <Text color={t.etat === 'encours' ? CLAIR : DOUX} size="footnote">{MARQUES[t.etat]} {couper(t.libelle, 70)}</Text>
           ))}
@@ -372,6 +372,8 @@ function fenetreTicket(o: Outils, f: Extract<Fenetre, { type: 'ticket' }>, d: Do
   ))
 }
 
+const titreCompte = (c: Compte) => (c.estime ? 'Avancement estimé' : 'Tâches')
+
 /** Panneau étroit : le détail des agents au travail, trop long pour les étiquettes de la carte. */
 export function auTravail({ Box, Text, Progress }: Outils, v: Village) {
   return (
@@ -379,12 +381,12 @@ export function auTravail({ Box, Text, Progress }: Outils, v: Village) {
       <Text weight="semibold">Au travail</Text>
       {Object.values(v.actifs).map(a => {
         const { nom, couleur } = ROLES[a.role]
-        const compte = compter(a.taches)
+        const compte = avancementDe(a)
         return (
           <Box flexDirection="column">
             <Text color={couleur} weight="semibold">{nom} · {couper(a.cle ? `${a.cle} · ${a.mission}` : a.mission, 60)}</Text>
             <Text size="footnote">{couper(etapesDe(a), 90)}</Text>
-            {compte.total > 0 && <Progress label="Tâches" value={compte.faites} max={compte.total} valueText={fraction(compte)} color={couleur} />}
+            <Progress label={titreCompte(compte)} value={compte.faites} max={compte.total} valueText={fraction(compte)} color={couleur} />
           </Box>
         )
       })}

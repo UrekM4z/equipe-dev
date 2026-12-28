@@ -11,6 +11,10 @@ export type Actif = {
   cle?: string
   action: string
   taches: Tache[]
+  /** Dernière étape annoncée par `equipe-ticket etape` : un agent en arrière-plan n'a pas de liste de tâches. */
+  etape?: { faites: number; total: number; libelle: string }
+  /** Avancement deviné d'après ses outils, en pourcentage, tant qu'il n'annonce rien. */
+  estime?: number
   /** XP déjà pris sur cette mission, pour les plafonds. */
   gains?: { edits?: number; tests?: number }
   /** XP vraiment reçu sur cette mission, plafond du jour compris. */
@@ -27,11 +31,14 @@ export type Ticket = {
   branche?: string
 }
 
+/** `estime` : deviné, `faites` est alors un pourcentage. */
+export type Compte = { faites: number; total: number; estime?: true }
+
 export type Village = {
   actifs: Record<string, Actif>
   tickets: Ticket[]
   /** Dernier avancement connu de chaque ticket, gardé quand son agent a fini. */
-  avancement: Record<string, { role: Role; faites: number; total: number }>
+  avancement: Record<string, Compte & { role: Role }>
 }
 
 /** Une voie : c château, a arbre, f forge, r arène, m marché, d livré. */

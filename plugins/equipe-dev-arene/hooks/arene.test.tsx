@@ -16,7 +16,7 @@ import {
 import { ambiance, auras, eclat } from './magie'
 import { ALERTE_VIDE, dangers, enClair, eteindre, lireAlerte } from './incident'
 import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
-import { ROLES, VIDE, cleDans, lignesTickets, lireTickets, tachesApres, NOMS_ROLES } from './etat'
+import { ROLES, VIDE, cleDans, cumuler, estimer, etapeDans, fraction, lignesTickets, lireTickets, tachesApres, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
   plugin: 'equipe-dev-arene',
@@ -183,6 +183,43 @@ test('un agent qui finit quitte le village, son avancement reste sur le ticket',
   const vu = await lire($, 'terminal')
   expect(vu).toContain('0 en cours')
   expect(vu).toContain('entre deux étapes · 1/2')
+})
+
+test('sans liste de tâches, une estimation puis les étapes annoncées, jamais « – »', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) expect(await lire($, surface)).toContain('~10%')
+  await $.tool.call({ tool: 'Edit', file_path: '/projet/a.py', old_string: 'a', new_string: 'b', agentId: 'a1' })
+  expect(await lire($, 'terminal')).toContain('~36%')
+  await $.tool.call({ tool: 'Bash', command: 'equipe-ticket etape 1/3 "Écrire la route"', agentId: 'a1' })
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const vu = await lire($, surface)
+    expect(vu).toContain('1/3')
+    expect(vu).toContain('Écrire la route')
+    expect(vu).not.toContain('~')
+  }
+  await $.agent.report(rapport('a1'))
+  expect(await lire($, 'terminal')).toContain('entre deux étapes · 1/3')
+})
+
+test('règles : étape annoncée et estimation', () => {
+  expect(etapeDans('equipe-ticket etape 0/1 "Corriger"')).toEqual({ faites: 0, total: 1, libelle: 'Corriger' })
+  expect(etapeDans('/c/plugins/bin/equipe-ticket etape 2/4')).toEqual({ faites: 2, total: 4, libelle: '' })
+  expect(etapeDans('equipe-ticket etape 9/4 "x"')?.faites).toBe(4)
+  for (const rien of ['equipe-ticket etape 1/0', 'equipe-ticket liste', 'mon-equipe-ticket etape 1/2', 'ls 1/2']) expect(etapeDans(rien)).toBeUndefined()
+
+  let p = estimer('backend', undefined, 'Read', {})
+  for (let i = 0; i < 50; i++) p = estimer('backend', p, 'Read', {})
+  expect(p).toBe(30)
+  p = estimer('backend', p, 'Bash', { command: 'npm test' })
+  expect(p > 70 && p < 95).toBe(true)
+  expect(estimer('backend', p, 'Edit', {})).toBe(p)
+
+  const agent = { id: 'a', role: 'backend' as const, mission: '', action: '', taches: [] }
+  expect(fraction(cumuler([{ ...agent, etape: { faites: 1, total: 2, libelle: '' } }, { ...agent, etape: { faites: 0, total: 3, libelle: '' } }]))).toBe('1/5')
+  expect(fraction(cumuler([{ ...agent, etape: { faites: 1, total: 2, libelle: '' } }, { ...agent, estime: 30 }]))).toBe('~40%')
+  expect(fraction(cumuler([]))).toBe('–')
 })
 
 test('la garde donne le ticket, et un agent tué sans rapport disparaît', async ($, on) => {
