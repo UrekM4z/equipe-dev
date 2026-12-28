@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Actif, Alerte, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Village } from '../types'
+import type { Actif, Alerte, Chroniques, Demande, Envoi, Fenetre, Message, Profil, Projet, Role, Saison, Sources, Ticket, Village } from '../types'
+import { CHRONIQUES_VIDES, crediter, lireChroniques, tenir } from './chroniques'
 import { CLAIR } from './couleurs'
 import { TRANCHES, cadrer, colonnes, decor, estCompact, grossir, resume, vie, vuePanneau, vuePleine, zone } from './dessin'
 import {
@@ -39,6 +40,7 @@ const sources = atom({ plugin: 'equipe-dev-arene', key: 'sources' } as const, SO
 const trafic = atom({ plugin: 'equipe-dev-arene', key: 'trafic' } as const, TRAFIC_VIDE, { shape: 'trafic-1' })
 const alerte = atom({ plugin: 'equipe-dev-arene', key: 'alerte' } as const, ALERTE_VIDE, { shape: 'alerte-1' })
 const profil = atom({ plugin: 'equipe-dev-arene', key: 'profil' } as const, PROFIL_VIDE, { shape: 'profil-1' })
+const chroniques = atom({ plugin: 'equipe-dev-arene', key: 'chroniques' } as const, CHRONIQUES_VIDES, { shape: 'chroniques-1' })
 const monte = atom({ plugin: 'equipe-dev-arene', key: 'eclat' } as const, {}, { shape: 'eclat-1' })
 
 const WAGONS = ['parchemins', 'potions', 'armes', 'potions_retour', 'armes_retour'].map(nom => `wagon_${nom}`)
@@ -130,6 +132,7 @@ async function relever($: EngineInterface) {
       if (cle) await update($, village, v => modifier(v, id, { cle }))
     }
     await releverProjet($, ici)
+    await sansGener($, () => releverChroniques($, ici.dossier))
     await surveiller($, ici.dossier)
   } finally {
     await sansGener($, () => finirExemple($))
@@ -400,24 +403,58 @@ async function basculerPause($: EngineInterface) {
 // --- Le score de la machine : $.store, partagé par toutes les sessions ---
 
 const CLE_PROFIL = 'profil'
-/** Relit et réécrit le profil sans perdre ce qu'une autre session vient de gagner. */
-const changerProfil = <T extends { profil: Profil }>($: EngineInterface, changer: (p: Profil) => T) =>
+/** Relit et réécrit une valeur gardée sans perdre ce qu'une autre session vient d'y mettre. `valeur` absente : rien à écrire. */
+const changerGarde = <T extends { valeur?: unknown }>($: EngineInterface, cle: string, changer: (brut: unknown) => T) =>
   aLaSuite(async () => {
     for (let essai = 0; essai < 5; essai++) {
-      const garde = await $.store.get(CLE_PROFIL, { isVersioned: true })
-      const fait = changer(lireProfil(garde.value))
-      const { isSet } = await $.store.set(CLE_PROFIL, fait.profil, { ifVersion: garde.version })
-      if (!isSet) continue
-      await update($, profil, () => fait.profil)
-      return fait
+      const garde = await $.store.get(cle, { isVersioned: true })
+      const fait = changer(garde.value)
+      if (fait.valeur === undefined) return fait
+      const { isSet } = await $.store.set(cle, fait.valeur as never, { ifVersion: garde.version })
+      if (isSet) return fait
     }
-    throw new Error('profil occupé par une autre session')
+    throw new Error('données occupées par une autre session')
   })
 
-async function recompenser($: EngineInterface, role: Role, fait: Fait) {
+const changerProfil = async <T extends { profil: Profil }>($: EngineInterface, changer: (p: Profil) => T) => {
+  const fait = await changerGarde($, CLE_PROFIL, brut => {
+    const suivant = changer(lireProfil(brut))
+    return { ...suivant, valeur: suivant.profil }
+  })
+  await update($, profil, () => fait.profil)
+  return fait
+}
+
+// --- Les Chroniques : $.store, une liste par projet ---
+
+async function changerChroniques($: EngineInterface, dossier: string, changer: (c: Chroniques) => Chroniques) {
+  const { suivantes } = await changerGarde($, `chroniques:${dossier}`, brut => {
+    const avant = lireChroniques(brut)
+    const suivantes = changer(avant)
+    return { suivantes, ...(suivantes === avant ? {} : { valeur: suivantes }) }
+  })
+  if (JSON.stringify(suivantes) !== JSON.stringify(await read($, chroniques))) await update($, chroniques, () => suivantes)
+}
+
+let fileVue: { dossier: string; tickets: readonly Ticket[] } | undefined
+/** Inscrit les tickets livrés depuis le dernier relevé, et reprend ce que les autres sessions ont inscrit. */
+async function releverChroniques($: EngineInterface, dossier: string) {
+  const { tickets } = await read($, village)
+  const { passages } = await read($, projet)
+  const maintenant = await $.clock.now()
+  const avant = fileVue?.dossier === dossier ? fileVue.tickets : undefined
+  await changerChroniques($, dossier, c => tenir(c, avant, tickets, passages, maintenant))
+  fileVue = { dossier, tickets }
+}
+
+async function recompenser($: EngineInterface, id: string, role: Role, fait: Fait) {
   const quand = await $.clock.now()
   const jour = jourDe(quand)
-  const { annonces, niveau } = await changerProfil($, p => gagner(p, role, jour, fait))
+  const { annonces, niveau, xp } = await changerProfil($, p => {
+    const gain = gagner(p, role, jour, fait)
+    return { ...gain, xp: gain.profil.agents[role].xp - p.agents[role].xp }
+  })
+  await update($, village, v => modifier(v, id, { xp: (v.actifs[id]?.xp ?? 0) + xp }))
   if (niveau !== undefined) await update($, monte, () => ({ role, niveau, quand }))
   for (const annonce of annonces) $.ui.toast(annonce)
 }
@@ -443,6 +480,7 @@ async function partir($: EngineInterface, ids: readonly string[]) {
   if (!dossier || !finis.some(a => a.cle)) return
   const passages = await noter($, dossier, finis)
   await update($, projet, p => ({ ...p, passages }))
+  await changerChroniques($, dossier, c => finis.reduce((suite, a) => (a.cle ? crediter(suite, a.cle, a.role, a.xp ?? 0) : suite), c))
 }
 
 async function arriver($: EngineInterface, id: string, role: Role, mission: string, consigne: string) {
@@ -576,7 +614,7 @@ export const register: Register = on => {
         const gain = actif && (outil === 'Bash' || !fait.isError) ? gainOutil(actif.gains ?? {}, outil, String(args.command ?? '')) : undefined
         if (!actif || !gain) return
         await update($, village, v => modifier(v, id, { gains: gain.gains }))
-        await recompenser($, actif.role, gain.fait)
+        await recompenser($, id, actif.role, gain.fait)
       })
     }
     if (suivi && fait.deny === undefined && !fait.isError) {
@@ -595,7 +633,7 @@ export const register: Register = on => {
     const role = roleDe(e.subagentType)
     if (role) {
       const bloquants = role === 'reviewer' ? compterBloquants(e.text) : 0
-      await sansGener($, () => recompenser($, role, { type: 'mission', statut: e.status, bloquants }))
+      await sansGener($, () => recompenser($, e.agentId, role, { type: 'mission', statut: e.status, bloquants }))
     }
     await sansGener($, async () => {
       const actif = (await read($, village)).actifs[e.agentId]
@@ -636,7 +674,7 @@ export const register: Register = on => {
     const reel: Village = await read($, village)
     const { ouverte: f, annonce } = await read($, ouverte)
     // Les fenêtres gardent les vraies données : on n'écrit jamais à un agent fictif.
-    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), profil: await read($, profil), maintenant: await $.clock.now() }
+    const donnees = { v: reel, fils: await read($, fils), projet: await read($, projet), sources: await read($, sources), trafic: await read($, trafic), profil: await read($, profil), chroniques: await read($, chroniques), maintenant: await $.clock.now() }
     const { v, t } = avecDemo(reel, donnees.trafic, donnees.maintenant)
     if (t.demo !== undefined) donnees.profil = profilDemo(donnees.profil)
     const p = donnees.profil
