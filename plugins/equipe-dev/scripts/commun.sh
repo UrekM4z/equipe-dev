@@ -45,3 +45,23 @@ source_tickets() {
   elif [ -n "$(cfg '.jira.site')" ]; then printf 'jira'
   else printf 'aucune'; fi
 }
+
+# --- À quelle session Claude Code appartient la veille ? ---
+# CLAUDE_PID est donné par Claude Code à tout ce qu'il lance. Sous Windows, c'est un PID Windows : kill -0 ne le voit pas, tasklist oui.
+# Affiche de quoi reconnaître ce processus (nom et PID sous Windows), ou rien s'il n'existe pas.
+signature_processus() {
+  case "${1:-}" in ''|*[!0-9]*) return 0;; esac
+  case "${OSTYPE:-}" in
+    msys*|cygwin*) MSYS_NO_PATHCONV=1 tasklist /FI "PID eq $1" /NH /FO CSV 2>/dev/null | tr -d '\r' | grep -F "\"$1\"" | cut -d, -f1,2;;
+    *) kill -0 "$1" 2>/dev/null && printf '%s' "$1";;
+  esac
+  return 0
+}
+
+# Lit <état>/veille.proprio, écrit par la veille en cours : V_JETON, V_SESSION (PID de Claude Code) et V_SIGNATURE.
+lire_proprio() {
+  V_JETON=""; V_SESSION=""; V_SIGNATURE=""
+  [ -f "$ETAT/veille.proprio" ] || return 1
+  { IFS= read -r V_JETON; IFS= read -r V_SESSION; IFS= read -r V_SIGNATURE; } < "$ETAT/veille.proprio" 2>/dev/null
+  [ -n "$V_JETON" ]
+}
