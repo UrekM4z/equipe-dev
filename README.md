@@ -84,9 +84,24 @@ Deux comptes sur une même machine : `alias claude-perso='CLAUDE_CONFIG_DIR=~/.c
 
 Fais un fork, édite `plugins/equipe-dev/`, lance `./tests/test.sh`, augmente `version` dans `plugin.json`, pousse, puis `./scripts/mettre-a-jour.sh` sur chaque machine.
 
-## Le village (en préparation)
+## Le village
 
-`village/` contient la maquette et le plan d'un affichage en direct de l'équipe sous forme de village fantasy. Le mod n'est pas encore construit.
+Un village fantasy qui montre l'équipe en direct : chaque agent a son bâtiment et les tickets voyagent de l'un à l'autre.
+Un clic ouvre une discussion, un ticket ou une PR, et permet de lancer une quête, une relecture ou un test. Un dragon attaque en cas de bug critique.
+
+C'est un plugin à part (`equipe-dev-arene`), facultatif, qui complète l'équipe. Il demande une version récente de Claude Code. Une fois la marketplace ajoutée (étape 1) :
+```bash
+claude plugin install equipe-dev-arene@urek-dev
+```
+Relance `claude` dans ton projet, puis tape `/arene`. Le village s'ouvre aussi tout seul, à côté de la conversation, au premier agent lancé.
+Sans ticket en cours, `/arene demo` joue un exemple.
+
+`installer.sh` et `mettre-a-jour.sh` ne s'occupent que de l'équipe. Pour mettre le village à jour :
+```bash
+claude plugin marketplace update urek-dev
+claude plugin update equipe-dev-arene@urek-dev
+```
+Toutes les commandes et l'état d'avancement sont dans [`village/README.md`](village/README.md).
 
 ## Licence
 
