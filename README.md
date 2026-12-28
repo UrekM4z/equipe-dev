@@ -40,6 +40,15 @@ Trois tickets back en même temps ? Le Chef lance un agent `backend` par ticket.
 **Limite** : les worktrees séparent les fichiers, pas la base de données. Si tes tests modifient une base locale partagée, garde `ronde.parallele` à `1`
 ou donne une base à chaque ticket dans `worktrees.preparer`.
 
+## Des questions groupées, des petits tickets rapides
+
+- **Un ticket qui a une question ne bloque que lui.** Le Chef le met de côté, continue les autres, puis pose toutes les questions dans un seul message quand plus rien n'avance sans toi.
+  Tu réponds par numéro, ou « ok » pour suivre ses conseils. Pour les voir plus tôt, demande-lui « les questions ».
+- **Circuit court** : un petit ticket sans risque (un libellé, une couleur) passe du développeur à la relecture, sans plan détaillé ni testeur.
+  Un script contrôle le vrai changement : au-delà de 5 fichiers ou 80 lignes, ou s'il touche un fichier sensible (dépendances, migrations, authentification, CI…), le ticket reprend le circuit normal.
+
+Par défaut, chaque plan attend quand même ton accord. Pour que le Chef enchaîne sans t'attendre, mets `regles.validation` à `"risque"` (voir Garde-fous).
+
 `equipe-ticket liste` montre la file (demande-le à Claude, la commande est fournie par le plugin).
 
 ## Réglages
@@ -57,6 +66,7 @@ ou donne une base à chaque ticket dans `worktrees.preparer`.
 | `tickets.source` | `jira`, `github` (issues avec le label `tickets.label`) ou `aucune` |
 | `github.relire_autres` | `false` : le Chef ignore les PR ouvertes par les autres (`true` par défaut) |
 | `git.branche` | nom des branches, avec `{cle}` et `{titre}` |
+| `regles.circuit_court` | `false` : tous les tickets suivent le circuit complet (`true` par défaut) |
 | `worktrees.preparer` | commande lancée dans chaque nouvelle copie (`npm ci`, `uv sync`…) |
 | `ronde.parallele`, `ronde.plafond_jour` | tickets en même temps, nouveaux tickets par jour |
 

@@ -21,14 +21,16 @@ Ronde de traitement. Si elle est lancée par une ligne `VEILLE`, ne regarde que 
    - PR de l'équipe avec un nouveau commentaire de relecture ou une CI rouge → retour à l'agent qui l'a réalisée.
 4. **Décider** :
    - **tous** les nouveaux tickets : fais le plan et mets-les dans la file (`/equipe-dev:feature`, étapes 1 et 2), même si aucune place n'est libre.
+     Un ticket qui a une question ne retient pas les autres.
      La file applique la limite en parallèle, le plafond du jour, les dépendances et les fichiers en commun ;
-   - démarre ce que `equipe-ticket suivant` propose (étapes 3 à 6), aussi quand la veille écrit `file : <clé> peut démarrer` ;
+   - démarre ce que `equipe-ticket suivant` propose (étapes 3 à 7), aussi quand la veille écrit `file : <clé> peut démarrer` ;
    - nouvelle PR externe (sauf si `github.relire_autres` vaut `false`) : lance `/equipe-dev:review #n` ;
    - retour de relecture ou CI rouge sur une PR de l'équipe : `equipe-ticket reprendre <clé>`, puis `ouvrir` quand c'est son tour (même worktree, même branche),
      et envoie le détail à l'agent concerné (`SendMessage` ou nouvel agent avec `DOSSIER`) ;
    - `equipe-ticket nettoyer` supprime les worktrees des PR mergées.
 5. **Compte rendu** : mets à jour `ronde.json` et `<état>/journal.json` (le village les lit).
    S'il y a du nouveau, écris 2 à 4 lignes : « 📯 Ronde 14:30 · VIL-53 → plan à valider · PR #58 → Marchand ». Sinon, rien.
+   Des questions attendent (`equipe-ticket questions`) : pose-les si `equipe-ticket suivant` affiche `A_POSER`, sinon dis seulement combien il y en a.
 
 Jamais : merger, pousser sur la branche principale, supprimer une branche distante, publier une review approuvée,
 changer Jira si `jira.ecrire` n'est pas true.

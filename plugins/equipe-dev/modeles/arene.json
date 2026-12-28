@@ -9,7 +9,7 @@
   },
   "github": { "depot": "<owner>/<repo>", "pr_brouillon": true, "relire_autres": true },
   "git": { "base": "", "branche": "equipe/{cle}-{titre}" },
-  "regles": { "validation": "toujours", "push": "demande" },
+  "regles": { "validation": "toujours", "push": "demande", "circuit_court": true },
   "worktrees": { "actif": true, "preparer": "", "port_base": 4100 },
   "ronde": {
     "jql": "project = <CLE> AND statusCategory = \"To Do\" AND sprint in openSprints() AND (labels = equipe-dev OR assignee = currentUser())",
