@@ -169,6 +169,18 @@ jq '.github.relire_autres = false' .claude/arene.json > "$T/conf" && cp "$T/conf
 echo '[{"number":21,"title":"externe","user":{"login":"x"},"updated_at":"1","draft":false,"head":{"ref":"autre"}},{"number":9,"title":"la notre","user":{"login":"x"},"updated_at":"3","draft":true,"head":{"ref":"equipe/ABC-6-suite"}}]' > "$T/prs"
 S=$(v 1); contient "relire_autres=false : PR de l'équipe toujours suivie" "PR #9 de l'équipe" "$S"; contient "relire_autres=false : PR d'un autre ignorée" "VEILLE 1 " "$S"
 
+echo "— Relectures demandées sur GitHub (relire_autres=false)"
+prs() { jq -n --argjson r "$1" --argjson b "$2" --arg m "$3" '[{number:30,title:"à moi",user:{login:"x"},updated_at:$m,draft:$b,head:{ref:"autre"},requested_reviewers:($r|map({login:.}))},
+  {number:3,title:"pas à moi",user:{login:"x"},updated_at:$m,draft:false,head:{ref:"b"},requested_reviewers:[{login:"moi-aussi"}],requested_teams:[{slug:"moi"}]}]' > "$T/prs"; }
+prs '["x2","moi"]' true 1; oui "brouillon : on attend" "" "$(v 1)"
+prs '["x2","moi"]' false 2; S=$(v 1); contient "relecture demandée annoncée" "PR #30 «à moi» de x : relecture demandée à l'utilisateur" "$S"; contient "les autres PR restent ignorées" "VEILLE 1 " "$S"
+prs '["x2","moi"]' false 3; oui "annoncée une seule fois" "" "$(v 2)"
+prs '["x2"]' false 4; oui "relecture rendue : silence" "" "$(v 1)"
+prs '["moi"]' false 5; contient "nouvelle demande annoncée" "PR #30" "$(v 1)"
+jq 'del(.github.relire_autres)' .claude/arene.json > "$T/conf"; cp .claude/arene.json "$T/conf-false"; cp "$T/conf" .claude/arene.json
+jq '.[0].number=31' "$T/prs" > "$T/p2" && cp "$T/p2" "$T/prs"; S=$(v 1); contient "relire_autres=true : pas annoncée deux fois" "VEILLE 1 " "$S"; contient "relire_autres=true : comme demandée" "PR #31 «à moi» de x : relecture demandée" "$S"
+cp "$T/conf-false" .claude/arene.json; echo '[]' > "$T/prs"; v 1 >/dev/null
+
 # Claude Code n'arme le moniteur que si le skill porte son nom complet, <plugin>:<skill> : la forme courte ne démarre rien et ne dit rien.
 Q=$(jq -r '.[] | select(.name == "veille") | .when' "$P/monitors/monitors.json")
 oui "la veille démarre avec le nom complet du skill" "on-skill-invoke:$(jq -r .name "$P/.claude-plugin/plugin.json"):service" "$Q"

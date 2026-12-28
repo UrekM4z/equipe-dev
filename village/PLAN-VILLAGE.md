@@ -631,7 +631,7 @@ la **veille** (`scripts/veille.sh` du plugin). Il ne réveille le Chef que s'il 
   - Toutes les 120 s (`ronde.veille_secondes`), elle interroge Jira (API REST `/rest/api/3/search/jql`, JQL `ronde.jql`)
     et GitHub (`gh api repos/<dépôt>/pulls`). Aucun appel à l'IA : **0 token quand rien ne bouge**.
   - Elle retient ce qu'elle a déjà vu dans `<état>/veille-vu.json` (premier passage silencieux = état de départ).
-  - S'il y a du nouveau (ticket, PR externe à relire, PR de l'équipe qui a bougé : relecture, commentaire, CI), elle écrit une seule ligne :
+  - S'il y a du nouveau (ticket, PR où ta relecture est demandée, autre PR externe à relire, PR de l'équipe qui a bougé : relecture, commentaire, CI), elle écrit une seule ligne :
     `VEILLE 2 nouveauté(s) : ticket VIL-53 «Export PDF» · PR #58 «Doc» de lea à relire → lance /equipe-dev:ronde`.
   - En cas d'erreur, une seule ligne `VEILLE problème : Jira|GitHub`, puis silence jusqu'au retour à la normale.
   - Elle respecte la pause (`~/.claude/arene/pause` pour toute la machine, `<état>/pause` pour un projet) et les horaires de la machine, et écrit son état dans `<état>/veille.json` (lu par le village).
@@ -662,7 +662,7 @@ Lancée par une ligne `VEILLE …` (elle ne traite alors que les éléments cit�
 
 1. Garde-fous : pause, horaires de la machine, plafond du jour → sinon rien.
 2. Jira : tickets de la JQL `ronde.jql` pas encore vus.
-3. GitHub : PR externes à relire ; PR de l'équipe avec nouveau commentaire de relecture ou CI rouge.
+3. GitHub : PR où ta relecture est demandée, même avec `github.relire_autres: false` ; autres PR externes à relire ; PR de l'équipe avec nouveau commentaire de relecture ou CI rouge.
 4. Décision : nouveau ticket → plan (à valider si données, sécurité, dépendances ou plus de 5 tâches, sinon lancé direct) ;
    PR externe → Marchand ; retour de relecture / CI rouge → agent qui a fait la PR. Le reste attend la ronde suivante.
 5. Compte rendu : `<état>/ronde.json` et `journal.json` (lus par le village) ; message de 2 à 4 lignes seulement s'il y a du nouveau.
