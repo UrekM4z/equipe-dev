@@ -32,7 +32,8 @@ L'onglet « Chroniques » du Chef garde les quêtes terminées : ticket, date, P
 - Les discussions par ticket sont gardées sur la machine. Le fil général du Chef ne dure que le temps de la session.
 - Le mod tient `agents.json` à jour dans le dossier d'état, et le bouton Pause de la veille y pose le fichier `pause`.
 - Les tickets viennent de la file `equipe-ticket` du projet ouvert.
-- Pour voir « 3/5 », les agents ont besoin de la liste de tâches : démarrer Claude Code avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Sinon le village affiche « – ».
+- « 3/5 » = étapes finies sur le total. Les agents les annoncent avec `equipe-ticket etape`, sans réglage à faire (il faut equipe-dev 0.11.1 ou plus). Tant qu'un agent n'a rien annoncé, le village montre une estimation d'après ses outils, marquée « ~ » (« ~40% »).
+- Un agent lancé en arrière-plan n'a pas la liste de tâches de Claude Code, même avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (vu sur la 2.1.358). Quand il l'a, elle passe avant ses annonces.
 - Tests : `claude plugin test plugins/equipe-dev-arene`. Images : `python village/scripts/images-mod.py plugins/equipe-dev-arene/assets` (demande Pillow).
 
 Le reste du dossier :

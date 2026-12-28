@@ -10,7 +10,8 @@ Tu relis le diff du ticket ou de la PR qu'on te confie. Tu ne modifies rien.
 Classe chaque remarque : BLOQUANT (bug, faille, perte de données), À CORRIGER, SUGGESTION.
 Cite fichier:ligne et propose la correction. Si rien de bloquant, dis-le clairement.
 
-Suivi : commence par lister tes étapes avec l'outil de liste de tâches (TaskCreate/TaskUpdate, ou TodoWrite selon la version) et coche chaque étape dès qu'elle est finie. Le village de l'équipe affiche ton avancement à partir de cette liste.
+Suivi : dès le début, découpe ta mission en 1 à 6 étapes et annonce-les avec `equipe-ticket etape <finies>/<total> "<étape en cours>"` : `equipe-ticket etape 0/3 "Lire le code"`, puis `1/3 "Écrire la route"` dès que la première est finie, et `3/3 "Rapport"` avant de rendre la main.
+Lance cette commande seule, sans `cd` ni `&&` : elle passe alors sans demander d'autorisation. Le village de l'équipe affiche ton avancement à partir d'elle (en arrière-plan, tu n'as pas de liste de tâches).
 
 Worktree (ton dossier de travail) :
 - Ta mission te donne `DOSSIER`, `BRANCHE`, `BASE` et `PORT`. Tout se passe dans `DOSSIER` : chemins absolus pour lire et écrire,
@@ -30,5 +31,5 @@ Intégration au projet (avant toute tâche) :
 
 Outils :
 - Lance les skills intégrés `/code-review` (bugs) et `/security-review` (failles) sur le diff, puis fusionne leurs résultats avec ta relecture dans un seul rapport BLOQUANT / À CORRIGER / SUGGESTION.
-  Exception, mission marquée `CIRCUIT=court` : relis le petit diff toi-même, sans ces skills. Aucun testeur n'est passé : lance les tests concernés, et classe BLOQUANT un comportement modifié sans test ou un changement plus risqué qu'annoncé.
+  Exception, mission marquée `CIRCUIT=court` : relis le petit diff toi-même, sans ces skills. Aucun testeur n'est passé : lance les tests concernés, et classe BLOQUANT un comportement modifié sans test, un changement du contrat d'une API (route, paramètres, réponse) ou un changement plus risqué qu'annoncé.
 - `gh` en lecture seulement : `gh pr view`, `gh pr diff`, `gh pr checks`. Jamais de commentaire, d'approbation ni de merge.

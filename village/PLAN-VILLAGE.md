@@ -310,8 +310,9 @@ Si une liste de tâches existe, afficher plutôt la tâche en cours (« écrit l
   « 💰 Le Marchand renvoie #42 à l'arbre ». Un `failed` marque le ticket 💥 ; il reste chez l'agent.
 - **% d'avancement** :
   1. *Source principale* : `TodoWrite` de l'agent, avec `% = tâches terminées / total` et `estime = false`.
-  2. *Secours* (marqué `~`) : lecture ~10-30 %, écriture ~30-70 %, tests ~70-95 %, rapport 100 %. Le % ne baisse jamais.
-  3. `lead`/`reviewer` sans liste : lecture ~10-80 %, puis rapport 100 %.
+  2. *En arrière-plan* : l'agent n'a pas de liste, il annonce `equipe-ticket etape 1/4 "…"`, lu dans ses commandes Bash.
+  3. *Secours* (marqué `~`) : lecture ~10-30 %, écriture ~30-70 %, tests ~70-95 %, rapport 100 %. Le % ne baisse jamais.
+  4. `lead`/`reviewer` sans liste : lecture ~10-80 %, puis rapport 100 %.
 - **Passage au suivant** : au `completed`, l'anneau passe à 100 %, puis un wagonnet emporte le ticket sur les rails
   jusqu'au bâtiment suivant en environ 1,5 s. Sans animation, il change simplement de bâtiment.
 
@@ -793,7 +794,7 @@ C'est pour cela que l'on n'utilise pas `isolation: worktree` de Claude Code, qui
 - plusieurs agents du même rôle peuvent être actifs : le ticket d'un agent est dans `<état>/garde/<agentId>` dès sa première écriture (le contenu est la clé) ;
 - `source_tickets` et `github.issues_suivies` s'ajoutent à `<état>/veille.json` ;
 - **liste de tâches** : sur les modèles récents, `TaskCreate`/`TaskUpdate` (et `TodoWrite`) sont absents par défaut, sauf en session d'arrière-plan (`--bg`).
-  Démarrer avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, sinon le village n'a que l'avancement estimé. Le mod doit écouter `TaskCreate`/`TaskUpdate` en plus de `TodoWrite`.
+  Un agent lancé en arrière-plan ne les a pas, même avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` : il annonce ses étapes avec `equipe-ticket etape`, et le village estime tant qu'il n'a rien annoncé. Le mod écoute aussi `TaskCreate`/`TaskUpdate` et `TodoWrite`.
 
 ---
 

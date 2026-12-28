@@ -1,7 +1,7 @@
 // Le village en SVG. Les positions sont celles du cadre 1080 × 780 de maquette/village.html ; en plein écran, la vallée déborde de 153 de chaque côté.
 // Deux dessins superposés : le décor, qui ne change jamais, et la vie du village, redessinée à chaque événement.
-import type { Profil, Role, Village } from '../types'
-import { ROLES, compter, couper, etapesDe, fraction, lignesAgents, livres } from './etat'
+import type { Compte, Profil, Role, Village } from '../types'
+import { ROLES, avancementDe, couper, etapesDe, fraction, lignesAgents, livres } from './etat'
 import type { LigneAgent } from './etat'
 import { niveauDe, titreDe } from './jeu'
 
@@ -82,7 +82,7 @@ export const flou = (images: Record<string, string>, plus = '') =>
 export const REFLET = '<stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".55" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/>'
 export const VOILE = 'fill="#0c1428" fill-opacity=".52"'
 
-function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites: number; total: number }) {
+function anneau(cx: number, cy: number, r: number, couleur: string, l: Compte) {
   const tour = 2 * Math.PI * r
   const part = l.total > 0 ? l.faites / l.total : 0
   return (
@@ -90,12 +90,12 @@ function anneau(cx: number, cy: number, r: number, couleur: string, l: { faites:
     (part > 0
       ? `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="none" stroke="${couleur}" stroke-width="${n(r / 3.5)}" stroke-dasharray="${n(tour * part)} ${n(tour)}" transform="rotate(-90 ${n(cx)} ${n(cy)})"/>`
       : '') +
-    txt(cx, cy + r * 0.24, r * 0.68, fraction(l), 'fill="#fff" font-weight="700" text-anchor="middle"')
+    txt(cx, cy + r * 0.24, r * (l.estime ? 0.6 : 0.68), fraction(l), 'fill="#fff" font-weight="700" text-anchor="middle"')
   )
 }
 
 type Morceau = { s: string; plus: string }
-type Ligne = { texte: Morceau[]; barre?: { faites: number; total: number } }
+type Ligne = { texte: Morceau[]; barre?: Compte }
 const BLANC = 'fill="#fff" font-weight="700"'
 
 /** L'étiquette d'un agent, en verre comme dans maquette/etiquette.py. `k` grossit le texte quand le panneau est étroit. */
@@ -123,14 +123,14 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
     for (const a of montres) {
       const teinte = a.cle && a.cle === suivi ? '#fde68a' : '#fff'
       const cle = { s: a.cle ?? couper(a.mission, compact ? 12 : 26), plus: `fill="${teinte}" font-weight="700"` }
-      lignes.push(compact ? { texte: [cle] } : { texte: a.cle ? [cle, { s: `  ${couper(a.mission, 20)}`, plus: `fill="${teinte}" fill-opacity=".92"` }] : [cle], barre: compter(a.taches) })
+      lignes.push(compact ? { texte: [cle] } : { texte: a.cle ? [cle, { s: `  ${couper(a.mission, 20)}`, plus: `fill="${teinte}" fill-opacity=".92"` }] : [cle], barre: avancementDe(a) })
     }
     const reste = l.actifs.length - montres.length
     if (reste > 0) lignes.push({ texte: [{ s: montres.length ? `+ ${reste} autre${reste > 1 ? 's' : ''}` : `${reste} missions`, plus: doux }] })
   }
   const r = 15 * k
   const gauche = 7 * k + 2 * r + 8 * k
-  const w = gauche + Math.max(...lignes.map(i => i.texte.reduce((somme, m) => somme + large(m.s, t), 0) + (i.barre ? 78 * k : 0))) + 11 * k
+  const w = gauche + Math.max(...lignes.map(i => i.texte.reduce((somme, m) => somme + large(m.s, t), 0) + (i.barre ? 86 * k : 0))) + 11 * k
   const h = Math.max(lignes.length * t * 1.4 + 9 * k, 2 * r + 10 * k)
   const x = Math.min(Math.max('ex' in place ? place.ex - w / 2 : place.droite - w, 6), 1074 - w)
   const y = Math.min('ey' in place ? place.ey : place.bas - h, 774 - h)
@@ -153,14 +153,14 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
         const droite = x + w - 11 * k
         return (
           `<text xml:space="preserve" x="${n(x + gauche)}" y="${n(base)}" font-size="${n(t)}">${ligne.texte.map(m => `<tspan ${m.plus}>${xml(m.s)}</tspan>`).join('')}</text>` +
-          (ligne.barre ? jauge(droite - 66 * k, base - 4 * k, 38 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
+          (ligne.barre ? jauge(droite - 74 * k, base - 4 * k, 38 * k, 3 * k, couleur, ligne.barre) + txt(droite, base, t, fraction(ligne.barre), 'fill="#fff" font-weight="600" text-anchor="end"') : '')
         )
       })
       .join('')
   )
 }
 
-const jauge = (x: number, y: number, w: number, h: number, couleur: string, l: { faites: number; total: number }) =>
+const jauge = (x: number, y: number, w: number, h: number, couleur: string, l: Compte) =>
   `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" fill="#fff" fill-opacity=".2"/>` +
   (l.faites > 0 ? `<rect x="${n(x)}" y="${n(y)}" width="${n((w * l.faites) / l.total)}" height="${n(h)}" rx="${n(h / 2)}" fill="${couleur}"/>` : '')
 
@@ -252,5 +252,5 @@ export const grossir = (largeur: number) => (estCompact(largeur) ? Math.min(2.1,
 /** Le village en une phrase, pour un lecteur d'écran. */
 export const resume = (v: Village) =>
   lignesAgents(v)
-    .map(l => `${ROLES[l.role].nom} : ${l.actifs.map(a => `${a.cle ?? a.mission}, ${etapesDe(a)}, ${fraction(compter(a.taches))}`).join(' ; ') || 'au repos'}`)
+    .map(l => `${ROLES[l.role].nom} : ${l.actifs.map(a => `${a.cle ?? a.mission}, ${etapesDe(a)}, ${fraction(avancementDe(a))}`).join(' ; ') || 'au repos'}`)
     .join('. ')

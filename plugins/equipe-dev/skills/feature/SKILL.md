@@ -29,9 +29,9 @@ Elle affiche `DOSSIER`, `BRANCHE`, `BASE`, `PORT`, `CIRCUIT`. `REPRISE=…` : la
 et le chemin des règles de son rôle (`.claude/rules/equipe-*.md` ou `~/.claude/rules/projets/<dépôt>/`).
 - Les tickets avancent en parallèle, en arrière-plan. **Dans un même ticket, un seul agent écrit à la fois** (backend, puis frontend, puis testeur), car ils partagent le dossier.
 - `testeur` après la réalisation, puis `reviewer` sur `BASE...HEAD`. Un point BLOQUANT retourne à l'agent qui a réalisé, puis nouvelle relecture. Après 3 allers-retours, mets le ticket de côté avec `equipe-ticket question` et ce qui bloque.
-- **Circuit court** : le développeur, puis `equipe-ticket controler <clé>`, qui regarde le vrai changement (taille, fichiers sensibles). `CIRCUIT=court` : passe directement au `reviewer`. `CIRCUIT=normal` : `testeur`, puis `reviewer`.
+- **Circuit court** : le développeur, puis `equipe-ticket controler <clé>`, qui regarde le vrai changement (taille, fichiers binaires ou sensibles). `CIRCUIT=court` : passe directement au `reviewer`. `CIRCUIT=normal` : `testeur`, puis `reviewer`.
   Un point BLOQUANT fait aussi repasser en circuit normal (`equipe-ticket normal <clé>`) : correction, `testeur`, nouvelle relecture.
-- **Un agent rend `QUESTION: …`** : si le ticket, le code ou les règles y répondent, réponds-lui toi-même et relance-le. Sinon `equipe-ticket question <clé> "<question> | conseil : <proposition>"`. Le worktree est gardé et la place se libère.
+- **Un agent rend `QUESTION: …`** : si le ticket, le code ou les règles y répondent, réponds-lui toi-même et relance-le. Sinon `equipe-ticket question <clé> "<question> | conseil : <proposition>"`. Le worktree est gardé, la place se libère et le ticket continue en circuit normal.
 
 **5. Livrer.**
 - Par défaut (`regles.push` absent ou `demande`), **rien n'est poussé** : `equipe-ticket livrer <clé>` après le dernier commit, puis dis à l'utilisateur que la branche est prête. Le push et la PR se font seulement quand il le demande ; note alors le numéro avec `equipe-ticket pr <clé> <n>`.

@@ -20,7 +20,7 @@ printf '.env\nnode_modules/\nautre.log\n' > .gitignore; echo a > api/a.txt; echo
 git add . && git commit -qm init && git push -q -u origin main 2>/dev/null; git remote set-head origin main
 echo SECRET=1 > .env; echo x > autre.log
 cat > .claude/arene.json <<'J'
-{"tickets":{"source":"github","label":"equipe-dev"},"github":{"depot":"o/r"},"worktrees":{"preparer":"echo $PORT > node_modules_ok && mkdir -p node_modules && mv node_modules_ok node_modules/"},"ronde":{"parallele":2,"plafond_jour":10,"veille_secondes":0}}
+{"tickets":{"source":"github","label":"equipe-dev"},"github":{"depot":"o/r"},"worktrees":{"preparer":"echo $PORT > node_modules_ok && mkdir -p node_modules && mv node_modules_ok node_modules/"},"ronde":{"parallele":2,"plafond_jour":40,"veille_secondes":0}}
 J
 R=$PWD; W="$R/.claude/worktrees"
 
@@ -97,10 +97,16 @@ contient "trop gros : circuit normal" "CIRCUIT=normal (81 lignes" "$(et controle
 contient "le circuit normal est retenu" "CIRCUIT=normal" "$(et ouvrir C-2)"; et livrer C-2 >/dev/null
 court C-3 >/dev/null; change C-3 "db/Migrations/1 é.txt" 1; contient "fichier sensible : circuit normal" "fichier sensible : db/Migrations/1 é.txt" "$(et controler C-3)"; et livrer C-3 >/dev/null
 court C-4 >/dev/null; for i in 1 2 3 4 5 6; do change C-4 "api/f$i.txt" 1; done; contient "trop de fichiers : circuit normal" "6 fichiers" "$(et controler C-4)"; et livrer C-4 >/dev/null
+n=5; for f in api/v1/routes.py task/serializers.py src/router/index.ts app/UserController.php app/UserDto.java app/models.py api/openapi.yaml; do
+  court "C-$n" >/dev/null; change "C-$n" "$f" 1; contient "contrat d'API ou modèle : $f" "CIRCUIT=normal (fichier sensible : $f)" "$(et controler "C-$n")"; et livrer "C-$n" >/dev/null; n=$((n+1)); done
+court C-20 >/dev/null; printf 'a\0b' > "$W/C-20/logo.png"; git -C "$W/C-20" add . && git -C "$W/C-20" commit -qm c
+contient "fichier binaire : livraison refusée" "fichier binaire : logo.png" "$(et livrer C-20)"; contient "fichier binaire : circuit normal" "CIRCUIT=normal (fichier binaire" "$(et controler C-20)"; et livrer C-20 >/dev/null
+court C-21 >/dev/null; change C-21 src/Modele3D.vue 1; oui "fichier ordinaire : toujours en circuit court" "CIRCUIT=court" "$(et controler C-21)"
+et question C-21 "Quelle couleur ?" >/dev/null; oui "question en cours de route : circuit normal" null "$(val C-21 court)"
 contient "un ticket normal reste normal" "CIRCUIT=normal" "$(et ouvrir Q-1)"
-contient "pas de circuit court avec une question" "circuit normal" "$(et ajouter C-5 "Petit" --court --question "Quoi ?")"
+contient "pas de circuit court avec une question" "circuit normal" "$(et ajouter C-30 "Petit" --court --question "Quoi ?")"
 jq '.regles.circuit_court = false' .claude/arene.json > "$T/conf"; cp .claude/arene.json "$T/avant"; cp "$T/conf" .claude/arene.json
-contient "circuit court désactivable" "désactivé" "$(et ajouter C-6 "Petit" --court)"; oui "et non retenu" null "$(val C-6 court)"
+contient "circuit court désactivable" "désactivé" "$(et ajouter C-31 "Petit" --court)"; oui "et non retenu" null "$(val C-31 court)"
 cp "$T/avant" .claude/arene.json; export EQUIPE_ARENE="$T/arene"
 
 echo "— Reprise depuis une autre machine"
@@ -214,5 +220,14 @@ echo "— Diagnostic et modèle"
 contient "diagnostic du projet" "issues GitHub (label equipe-dev)" "$("$P/bin/equipe-diagnostic" 2>&1)"
 cp "$P/modeles/arene.json" .claude/arene.json
 oui "un modèle non rempli n'est jamais utilisé tel quel" "" "$(. "$P/scripts/commun.sh"; CONF=.claude/arene.json; cfg .jira.site)$(. "$P/scripts/commun.sh"; CONF=.claude/arene.json; cfg .github.depot)"
+
+echo "— Annoncer une étape au village"
+oui "étape annoncée, même hors d'un dépôt" "ÉTAPE 1/3" "$(cd "$T" && et etape 1/3 "Écrire la route")"
+contient "étape impossible refusée" "étape impossible" "$(et etape 4/3 "x")"
+contient "étape mal écrite refusée" "usage" "$(et etape trois)"
+oui "étape acceptée d'office" allow "$(g backend e1 Bash 'equipe-ticket etape 1/3 "Écrire la route"')"
+oui "sauf suivie d'une autre commande" permis "$(g backend e1 Bash 'equipe-ticket etape 1/3 "x" && rm -r api')"
+oui "sauf avec une commande cachée" permis "$(g backend e1 Bash 'equipe-ticket etape 1/3 "$(rm -r api)"')"
+oui "sauf sur plusieurs lignes" permis "$(g backend e1 Bash $'equipe-ticket etape 1/3 "x"\nrm -r api')"
 
 echo; echo "$OK réussis, $RATE échoués"; [ $RATE = 0 ]

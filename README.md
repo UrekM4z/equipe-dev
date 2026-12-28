@@ -45,7 +45,7 @@ ou donne une base à chaque ticket dans `worktrees.preparer`.
 - **Un ticket qui a une question ne bloque que lui.** Le Chef le met de côté, continue les autres, puis pose toutes les questions dans un seul message quand plus rien n'avance sans toi.
   Tu réponds par numéro, ou « ok » pour suivre ses conseils. Pour les voir plus tôt, demande-lui « les questions ».
 - **Circuit court** : un petit ticket sans risque (un libellé, une couleur) passe du développeur à la relecture, sans plan détaillé ni testeur.
-  Un script contrôle le vrai changement : au-delà de 5 fichiers ou 80 lignes, ou s'il touche un fichier sensible (dépendances, migrations, authentification, CI…), le ticket reprend le circuit normal.
+  Un script contrôle le vrai changement : au-delà de 5 fichiers ou 80 lignes, ou s'il touche un fichier binaire ou sensible (contrat d'API, modèles de données, dépendances, migrations, authentification, CI…), le ticket reprend le circuit normal.
 
 Par défaut, chaque plan attend quand même ton accord. Pour que le Chef enchaîne sans t'attendre, mets `regles.validation` à `"risque"` (voir Garde-fous).
 
@@ -70,7 +70,7 @@ Par défaut, chaque plan attend quand même ton accord. Pour que le Chef enchaî
 | `worktrees.preparer` | commande lancée dans chaque nouvelle copie (`npm ci`, `uv sync`…) |
 | `ronde.parallele`, `ronde.plafond_jour` | tickets en même temps, nouveaux tickets par jour |
 
-`equipe-diagnostic` dit ce qui manque. Pour voir l'avancement par tâches sur les modèles récents, démarre avec `CLAUDE_CODE_ENABLE_TODO_TOOLS=1 claude`.
+`equipe-diagnostic` dit ce qui manque.
 
 ## Commandes
 
