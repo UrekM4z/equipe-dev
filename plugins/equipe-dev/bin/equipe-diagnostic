@@ -34,10 +34,16 @@ esac
 [ -n "$(cfg .worktrees.preparer)" ] && ok "préparation d'un worktree : $(cfg .worktrees.preparer)" || avis "worktrees.preparer est vide : les dépendances ne seront pas installées dans chaque worktree"
 if [ -n "$(git -C "$RACINE" ls-files --others --ignored --exclude-standard -- '.env' '.env.*' '*/.env')" ] && [ ! -f "$RACINE/.worktreeinclude" ]; then
   avis "un fichier .env existe mais il n'y a pas de .worktreeinclude : les worktrees ne l'auront pas"; fi
-# La veille réécrit veille.json à chaque passage : un fichier récent prouve qu'elle tourne.
+# La veille en cours a un propriétaire (sa session Claude Code) et réécrit veille.json à chaque passage.
+# Délai accepté : l'intervalle plus 2 minutes, car un passage peut prendre près d'une minute.
 I=$(cfg .ronde.veille_secondes); case "$I" in ''|*[!0-9]*) I=120;; esac
-if [ -n "$(find "$ETAT/veille.json" -mmin "-$((I / 30 + 2))" 2>/dev/null)" ]; then ok "veille : active (dernier passage récent)"
-else avis "veille : ne tourne pas (elle démarre avec /equipe-dev:service)"; fi
+recent() { [ -n "$(find "$1" -mmin "-$(((I + 179) / 60))" 2>/dev/null)" ]; }
+if ! lire_proprio; then avis "veille : ne tourne pas"
+elif [ -n "$V_SESSION" ] && [ "$(signature_processus "$V_SESSION")" != "$V_SIGNATURE" ]; then avis "veille : ne tourne pas (sa session est fermée)"
+elif ! recent "$ETAT/veille.json" && ! recent "$ETAT/veille.proprio"; then avis "veille : ne tourne pas (aucun passage récent)"
+elif [ -n "$V_SESSION" ] && [ -n "${CLAUDE_PID:-}" ] && [ "$V_SESSION" != "$CLAUDE_PID" ]; then avis "veille : active dans une autre session Claude Code, cette session n'en reçoit rien"
+elif recent "$ETAT/veille.json" && [ "$(jq -r '.etat // empty' "$ETAT/veille.json" 2>/dev/null)" = "hors service" ]; then ok "veille : en pause ou hors horaires (elle reprendra seule)"
+else ok "veille : active"; fi
 [ -f "$ARENE/machine.json" ] && ok "horaires de la machine" || avis "pas de machine.json : la veille tourne 24 h/24"
 command -v npx >/dev/null && ok "npx (Playwright)" || avis "npx manque : pas de vérification dans le navigateur"
 exit $KO

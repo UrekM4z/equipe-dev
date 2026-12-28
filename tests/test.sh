@@ -151,6 +151,7 @@ git push")"
 oui "valeur piégée jamais exécutée" "permis non" "$(g backend a1 Bash "echo '; touch \"$T/pirate\"; ' \$(touch \"$T/pirate\")") $([ -e "$T/pirate" ] && echo oui || echo non)"
 
 echo "— Veille"
+unset CLAUDE_PID   # les tests peuvent être lancés depuis Claude Code
 echo '[{"number":1,"title":"ancien"}]' > "$T/issues"
 v() { VEILLE_PASSAGES=$1 "$P/scripts/veille.sh" 2>&1; }
 et suspendre ABC-6 >/dev/null
@@ -172,9 +173,48 @@ S=$(v 1); contient "relire_autres=false : PR de l'équipe toujours suivie" "PR #
 Q=$(jq -r '.[] | select(.name == "veille") | .when' "$P/monitors/monitors.json")
 oui "la veille démarre avec le nom complet du skill" "on-skill-invoke:$(jq -r .name "$P/.claude-plugin/plugin.json"):service" "$Q"
 oui "ce skill existe" oui "$([ -f "$P/skills/${Q##*:}/SKILL.md" ] && echo oui || echo non)"
-contient "diagnostic : veille active" "✓ veille" "$("$P/bin/equipe-diagnostic" 2>&1)"
-touch -t 202001010000 "$EQUIPE_ARENE/projets/o_r/veille.json"
-contient "diagnostic : veille arrêtée" "! veille : ne tourne pas" "$("$P/bin/equipe-diagnostic" 2>&1)"
+
+echo "— Une seule veille par projet, liée à sa session"
+E="$EQUIPE_ARENE/projets/o_r"; JQ1=$(jq '.ronde.veille_secondes = 120' .claude/arene.json); cp .claude/arene.json "$T/conf"; printf '%s' "$JQ1" > .claude/arene.json
+diag() { "$P/bin/equipe-diagnostic" 2>&1 | grep ' veille : '; }
+jusqua() { local i=0; until eval "$1"; do i=$((i+1)); [ $i -gt 150 ] && return 1; sleep 0.2; done; }   # 30 s au plus
+veille_fond() { CLAUDE_PID=$1 "$P/scripts/veille.sh" > "$2" 2>&1 & V=$!; jusqua "grep -q '^$V-' '$E/veille.proprio' 2>/dev/null && [ '$E/veille.json' -nt '$2' ]"; }
+finie() { jusqua "! kill -0 $1 2>/dev/null" && echo oui || echo non; }
+win() { cat "/proc/$1/winpid" 2>/dev/null || echo "$1"; }   # sous Windows, CLAUDE_PID est un PID Windows
+sig() { bash -c '. "$1"; OSTYPE=msys; tasklist() { case "$*" in *"PID eq 42"*) printf "\"claude.exe\",\"42\",\"Console\",\"1\",\"300 K\"\r\n";; *) echo "INFO: No tasks";; esac; }; signature_processus "$2"' _ "$P/scripts/commun.sh" "$1"; }
+oui "Windows (simulé) : session reconnue par tasklist, puis absente" '"claude.exe","42" / ' "$(sig 42) / $(sig 4)"
+contient "aucune veille : le diagnostic le dit" "! veille : ne tourne pas" "$(diag)"
+sleep 300 & S1=$!; sleep 300 & S2=$!; sleep 1; W1=$(win $S1); W2=$(win $S2)
+: > "$T/v1"; sleep 1; veille_fond "$W1" "$T/v1"; V1=$V
+oui "sa session voit la veille active" "✓ veille : active" "$(CLAUDE_PID=$W1 diag)"
+contient "une autre session sait qu'elle ne reçoit rien" "dans une autre session" "$(CLAUDE_PID=$W2 diag)"
+touch -t 202001010000 "$E/veille.json" "$E/veille.proprio"
+contient "aucun passage récent" "! veille : ne tourne pas" "$(CLAUDE_PID=$W1 diag)"
+il_y_a() { touch -d "$1 minutes ago" "$2" 2>/dev/null || touch -t "$(date -v-"$1"M +%Y%m%d%H%M.%S)" "$2"; }
+il_y_a 5 "$E/veille.json"; contient "5 minutes sans passage : plus active" "! veille : ne tourne pas" "$(CLAUDE_PID=$W1 diag)"
+il_y_a 2 "$E/veille.json"; oui "2 minutes sans passage : encore active" "✓ veille : active" "$(CLAUDE_PID=$W1 diag)"
+: > "$T/v2"; sleep 1; veille_fond "$W1" "$T/v2"; V2=$V
+oui "une nouvelle veille remplace l'ancienne" oui "$(finie $V1)"
+oui "même session : remplacée sans bruit" "" "$(cat "$T/v1")"
+: > "$T/v3"; sleep 1; veille_fond "$W2" "$T/v3"; V3=$V; finie $V2 >/dev/null
+contient "autre session : l'ancienne dit pourquoi elle s'arrête" "ne la relance pas ici" "$(cat "$T/v2")"
+kill -0 $V3 2>/dev/null; oui "la dernière tourne toujours" 0 $?
+{ kill -9 $S2; wait $S2; } 2>/dev/null
+contient "session fermée : le diagnostic le voit tout de suite" "sa session est fermée" "$(diag)"
+oui "session fermée : la veille s'arrête seule" "oui non" "$(finie $V3) $([ -e "$E/veille.proprio" ] && echo oui || echo non)"
+touch "$E/pause"; : > "$T/v4"; sleep 1; veille_fond "$W1" "$T/v4"
+contient "en pause : le diagnostic le dit" "✓ veille : en pause ou hors horaires" "$(CLAUDE_PID=$W1 diag)"
+rm -f "$E/pause"; { kill $S1; wait $S1; } 2>/dev/null; finie $V >/dev/null; cp "$T/conf" .claude/arene.json
+
+# Une veille coupée en plein passage ne doit pas faire perdre une nouveauté.
+echo '[{"number":40,"title":"pendant la coupure"}]' > "$T/issues"
+printf '#!/bin/bash\ncase "$*" in *pulls*) echo x > "%s/lent"; sleep 5;; esac\nexec "%s/faux/gh" "$@"\n' "$T" "$T" > "$T/espion/gh"; chmod +x "$T/espion/gh"
+PATH="$T/espion:$PATH" "$P/scripts/veille.sh" > "$T/v5" 2>&1 & V=$!; jusqua "[ -e '$T/lent' ]"; { kill -9 $V; wait $V; } 2>/dev/null
+contient "coupée en plein passage : la suivante annonce quand même" "GH-40" "$(v 1)"
+et suspendre ABC-1 >/dev/null; jq '.file = ""' "$E/veille-vu.json" > "$T/vu" && cp "$T/vu" "$E/veille-vu.json"
+contient "place libre annoncée" "peut démarrer" "$(v 3)"
+oui "relancée : « peut démarrer » n'est pas répété" "" "$(v 3)"
+contient "le Chef peut lancer Monitor" "Monitor" "$(grep '^tools:' "$P/agents/chef.md")"
 
 echo "— Diagnostic et modèle"
 contient "diagnostic du projet" "issues GitHub (label equipe-dev)" "$("$P/bin/equipe-diagnostic" 2>&1)"

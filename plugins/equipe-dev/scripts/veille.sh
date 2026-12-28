@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Veille du Chef : surveille Jira et GitHub SANS IA (zéro token).
-# Lancée par Claude Code comme moniteur de plugin (monitors/monitors.json) quand le Chef prend son service.
+# Lancée quand le Chef prend son service : par le moniteur du plugin (monitors/monitors.json) dans un terminal,
+# ou par le Chef avec l'outil Monitor là où ce moniteur ne démarre pas (application de bureau).
+# Une seule veille par projet : la dernière lancée remplace la précédente. Elle s'arrête avec la session qui l'a lancée.
 # Chaque ligne affichée réveille le Chef ; quand il n'y a rien de nouveau, le script n'affiche rien.
 # Dépendances : bash, curl, jq, gh (connecté).
 set -uo pipefail
@@ -17,12 +19,14 @@ SOURCE=$(source_tickets); SITE=""; JQL=""
 [ "$SOURCE" = "jira" ] && { SITE=$(cfg '.jira.site'); JQL=$(cfg '.ronde.jql'); }
 LABEL=$(cfg '.tickets.label'); LABEL=${LABEL:-equipe-dev}
 PR_AUTRES=$(cfg '.github.relire_autres')   # "false" : seules les PR de l'équipe et de l'utilisateur comptent
-INTERVALLE=$(cfg '.ronde.veille_secondes'); INTERVALLE=${INTERVALLE:-120}
-VU="$ETAT/veille-vu.json"; STATUT="$ETAT/veille.json"; FILE_VUE=""
+INTERVALLE=$(cfg '.ronde.veille_secondes'); case "$INTERVALLE" in ''|*[!0-9]*) INTERVALLE=120;; esac
+VU_FINAL="$ETAT/veille-vu.json"; VU="$VU_FINAL.$$"   # copie de travail : enregistrée seulement une fois les nouveautés annoncées
+STATUT="$ETAT/veille.json"; FILE_VUE=""
 EMAIL=${JIRA_EMAIL:-$( [ -f "$SECRETS" ] && jq -r '.jira_email // empty' "$SECRETS")}
 TOKEN=${JIRA_API_TOKEN:-$( [ -f "$SECRETS" ] && jq -r '.jira_token // empty' "$SECRETS")}
 MOI=$(gh api user --jq .login 2>/dev/null || echo "")
-[ -f "$VU" ] || echo '{"tickets":{},"prs":{},"init":false}' > "$VU"
+[ -f "$VU_FINAL" ] || echo '{"tickets":{},"prs":{},"init":false}' > "$VU_FINAL"
+FILE_VUE=$(jq -r '.file // empty' "$VU_FINAL")   # déjà annoncé avant une relance : ne pas le répéter
 ERREUR=""
 LIGNE=""; LIGNE_HEURE=""; CALMES=0
 
@@ -35,10 +39,39 @@ en_service() {   # horaires de la machine + pause manuelle
   [[ "$h" > "$de" || "$h" == "$de" ]] && [[ "$h" < "$a" ]]
 }
 
+# --- Une seule veille par projet, liée à sa session ---
+JETON="$$-$RANDOM$RANDOM"; SESSION="${CLAUDE_PID:-}"; SIGNATURE=$(signature_processus "$SESSION")
+[ -n "$SIGNATURE" ] || SESSION=""     # session inconnue ou illisible : on ne surveille pas sa fin plutôt que de s'arrêter à tort
+printf '%s\n%s\n%s\n' "$JETON" "$SESSION" "$SIGNATURE" > "$ETAT/veille.proprio"
+quitter() { rm -f "$VU" "$VU.tmp"; lire_proprio && [ "$V_JETON" = "$JETON" ] && rm -f "$ETAT/veille.proprio"; }
+find "$ETAT" -maxdepth 1 -name "veille-vu.json.*" -mtime +0 -exec rm -f {} + 2>/dev/null   # copies laissées par un arrêt forcé
+trap quitter EXIT; trap 'exit 0' TERM INT HUP
+
+remplacee() {   # une autre veille a pris la place : celle-ci se tait et s'arrête
+  lire_proprio || return 1
+  [ "$V_JETON" != "$JETON" ] || return 1
+  [ "$V_SESSION" = "$SESSION" ] || echo "VEILLE arrêtée : une autre session surveille maintenant ce projet, ne la relance pas ici"
+  return 0
+}
+orpheline() {   # deux lectures de suite, car tasklist peut échouer une fois
+  [ -n "$SESSION" ] || return 1
+  [ "$(signature_processus "$SESSION")" != "$SIGNATURE" ] || return 1
+  sleep 1; [ "$(signature_processus "$SESSION")" != "$SIGNATURE" ]
+}
+continuer() { remplacee && exit 0; orpheline && exit 0; return 0; }
+attendre() {    # attend $1 secondes par petites tranches, pour s'arrêter vite
+  local reste=$1 t
+  while [ "$reste" -gt 0 ]; do
+    t=$((reste < 10 ? reste : 10)); sleep "$t"; reste=$((reste - t)); continuer
+  done
+}
+
 signaler_erreur() { [ "$ERREUR" != "$1" ] && echo "VEILLE problème : $1 (je réessaie en silence)"; ERREUR="$1"; }
 
 while true; do
+  continuer
   if en_service; then
+    cp "$VU_FINAL" "$VU"
     NOUV=(); JIRA_ETAT="non configuré"; NB_T=0; NB_I=0; GH_ETAT="non configuré"; NB_P=0
     # --- Jira ---
     if [ -n "$SITE" ] && [ -n "$JQL" ] && [ -n "$EMAIL" ] && [ -n "$TOKEN" ]; then
@@ -98,11 +131,15 @@ while true; do
     if [ -z "$PRET" ]; then FILE_VUE=""
     elif [ "$FILE_VUE" = "$PRET:1" ]; then NOUV+=("file : $PRET peut démarrer"); FILE_VUE="$PRET:dit"
     elif [ "$FILE_VUE" != "$PRET:dit" ]; then FILE_VUE="$PRET:1"; fi
+    case "$FILE_VUE" in *:dit) F=$FILE_VUE;; *) F="";; esac
+    jq --arg f "$F" '.file=$f' "$VU" > "$VU.tmp" && mv "$VU.tmp" "$VU"
+    continuer   # remplacée ou orpheline pendant le passage : ne rien annoncer et ne rien noter comme vu, la prochaine veille s'en charge
     if [ ${#NOUV[@]} -gt 0 ]; then
       LISTE=$(printf '%s · ' "${NOUV[@]}"); LISTE=${LISTE% · }
       LIGNE="VEILLE ${#NOUV[@]} nouveauté(s) : $LISTE → lance /equipe-dev:ronde"; LIGNE_HEURE=$(date -Iseconds); CALMES=0
       echo "$LIGNE"
     else CALMES=$((CALMES+1)); fi
+    mv "$VU" "$VU_FINAL"
     ETAT_SERVICE="active"
   else
     ETAT_SERVICE="hors service"
@@ -115,5 +152,5 @@ while true; do
       github:{etat:$github, prs_ouvertes:$nb_prs, issues_suivies:$nb_issues}, derniere_ligne:{texte:$ligne, heure:$ligne_heure},
       passages_sans_nouveaute:$calmes, tokens:0}' > "$STATUT.tmp" && mv "$STATUT.tmp" "$STATUT"
   [ -n "${VEILLE_PASSAGES:-}" ] && { VEILLE_PASSAGES=$((VEILLE_PASSAGES-1)); [ "$VEILLE_PASSAGES" -le 0 ] && exit 0; }   # pour les tests
-  sleep "$INTERVALLE"
+  attendre "$INTERVALLE"
 done
