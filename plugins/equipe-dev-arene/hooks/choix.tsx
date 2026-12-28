@@ -116,7 +116,7 @@ export const demandeEssai = (cible: string): Demande => ({
 })
 
 const detailPr = (p: PullRequest) =>
-  `${p.auteur}${p.brouillon ? ' · brouillon' : ''}${CI[p.ci]}${p.avis === 'APPROVED' ? ' · approuvée' : p.avis === 'CHANGES_REQUESTED' ? ' · changements demandés' : ''}`
+  `${p.auteur}${p.demandee ? ' · ta relecture est demandée' : ''}${p.brouillon ? ' · brouillon' : ''}${CI[p.ci]}${p.avis === 'APPROVED' ? ' · approuvée' : p.avis === 'CHANGES_REQUESTED' ? ' · changements demandés' : ''}`
 
 function masquees({ Box, Text, Button }: Outils, f: FenetreAgent, n: number, g: Gestes) {
   if (n === 0) return null

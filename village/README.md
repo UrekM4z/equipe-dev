@@ -17,7 +17,7 @@ L'onglet « Chroniques » du Chef garde les quêtes terminées : ticket, date, P
 - Les rails entrent dans les bâtiments par des portes (`blender/scripts/gares.py`). Chaque porte est rendue fermée dans le décor, et ouverte dans un petit morceau que le wagonnet découvre en passant. `hooks/gares.ts` est écrit par script : ne pas le modifier à la main.
 - Parler au Chef écrit dans la conversation principale. Parler à un agent au travail lui parle en direct ; sinon, le message passe par `/equipe-dev:parler`.
 - Jira et GitHub sont lus à l'ouverture d'une page si les données ont plus de 2 minutes, ou avec ⟳. Le village n'y écrit jamais. Le jeton Jira de `secrets.json` ne part que vers `https://<espace>.atlassian.net`.
-- Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche.
+- Avec `github.relire_autres: false`, les PR des autres sont masquées ; un bouton les affiche. Celles où ta relecture est demandée sur GitHub restent visibles, en tête de liste.
 - Un ticket bouge quand un agent arrive dessus (Sorcier, Forgeron, Aventurier, Marchand) ou quand il est livré. Un développeur rappelé après les tests ou la relecture = un renvoi.
 - Le ticket suivi est mis en avant (étoile, clé dorée) : bouton « Suivre » de sa fiche ou `/arene suivre <clé>` ; sinon, le dernier qui a bougé.
 - Sur les rails, chaque ticket a sa ligne : doré = déjà fait, pointillé = reste à faire, rouge = renvoi.

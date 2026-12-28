@@ -20,7 +20,7 @@ import { ALERTE_VIDE, EXEMPLE, dangers, enClair, eteindre, lireAlerte } from './
 import { PROFIL_VIDE, SAISON, compterBloquants, gagner, gainOutil, jourDe, lireProfil, lireSaison, milliers, niveauDe, profilDemo, saisonDe, titreDe, xpTotal } from './jeu'
 import type { Fait } from './jeu'
 import { ambiance, auras, eclat } from './magie'
-import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, urlJira } from './sources'
+import { FRAICHEUR, SOURCES_VIDES, apercu, depotValide, lireCache, lireIssues, lireJira, lirePrs, lireReglages, marquerDemandees, occupe, urlJira } from './sources'
 import type { Reglages } from './sources'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, renvoyes, suiviDe, lignes, DEMO, avecDemo, estDemo } from './trajets'
 import { habiller, panneau } from './verre'
@@ -279,12 +279,14 @@ async function lireTicketsSource($: EngineInterface, { arene, reglages: r }: Lie
 
 async function lirePrsSource($: EngineInterface, { reglages: { depot } }: Lieu): Promise<Reponse<Sources['prs']['liste'][number]>> {
   if (!depot) return { etat: 'Pas de dépôt GitHub.' }
-  const { sortie, etat } = await gh($, [
-    'pr', 'list', '--repo', depot, '--state', 'open', '--limit', '50',
+  const lire = (...filtre: string[]) => gh($, [
+    'pr', 'list', '--repo', depot, '--state', 'open', '--limit', '50', ...filtre,
     '--json', 'number,title,author,headRefName,isDraft,statusCheckRollup,reviewDecision',
   ])
+  // Même recherche que la ronde. À part : si elle échoue, la liste des PR s'affiche quand même.
+  const [{ sortie, etat }, demandes] = await Promise.all([lire(), lire('--search', 'user-review-requested:@me')])
   const liste = sortie === undefined ? undefined : lirePrs(sortie)
-  return liste ? { etat: '', liste } : { etat: etat || 'Réponse de GitHub illisible.' }
+  return liste ? { etat: '', liste: marquerDemandees(liste, lirePrs(demandes.sortie ?? '') ?? []) } : { etat: etat || 'Réponse de GitHub illisible.' }
 }
 
 let relecture = false

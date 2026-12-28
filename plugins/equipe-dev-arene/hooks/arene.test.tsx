@@ -15,7 +15,7 @@ import {
 } from './jeu'
 import { ambiance, auras, eclat } from './magie'
 import { ALERTE_VIDE, dangers, enClair, eteindre, lireAlerte } from './incident'
-import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, occupe, prsVisibles, quete, relecture } from './sources'
+import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, marquerDemandees, occupe, prsVisibles, quete, relecture } from './sources'
 import { ROLES, VIDE, cleDans, lignesAgents, lignesTickets, lireTickets, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
@@ -512,12 +512,12 @@ function mondeRelie(on: On, reglages: unknown = REGLAGES, statut = 200) {
     '/maison/.claude/arene/secrets.json': JSON.stringify({ jira_email: 'a@b.c', jira_token: 'SECRET' }),
   })
   const appels: { url: string; auth: string }[] = []
-  const reponse = { statut, corps: JIRA }
+  const reponse = { statut, corps: JIRA, demandees: '[]' }
   on('http.fetch', (_, e) => {
     appels.push({ url: e.url, auth: String(e.init?.headers?.Authorization ?? '') })
     return { value: { status: reponse.statut, ok: reponse.statut === 200, headers: {}, text: reponse.statut === 200 ? reponse.corps : 'non' } } as never
   })
-  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('pr') ? PRS : 'moi\n', stderr: '' } }) as never)
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv.includes('user-review-requested:@me') ? reponse.demandees : e.argv.includes('pr') ? PRS : 'moi\n', stderr: '' } }) as never)
   on('command.run', (_, e) => {
     if (e.command !== 'arene') m.envois.push({ texte: `/${e.command} ${e.args}` })
     return { text: '' }
@@ -570,6 +570,23 @@ test('faire relire et tester une PR ; celles des autres restent masquées par d�
   await ui.press({ key: 'tester-#57' })
   await ui.press({ key: 'confirmer' })
   expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #57 --securite', '/equipe-dev:tester #57'])
+  await ui.unmount()
+})
+
+test('une PR où ma relecture est demandée est visible sans rien ouvrir', async ($, on) => {
+  const m = mondeRelie(on)
+  m.reponse.demandees = JSON.stringify([JSON.parse(PRS)[1]])
+  await $.session.start(DEMARRAGE)
+  const ui = await monter($)
+  await ui.press({ key: 'zone-reviewer-4' })
+  await ui.press({ key: 'relire' })
+  expect(await textes(ui)).toContain('Celle de Léa')
+  expect(await textes(ui)).toContain('ta relecture est demandée')
+  expect(await ui.find({ type: 'Button', key: 'toutes' })).toBeUndefined()
+  await ui.press({ key: 'choix-#58' })
+  await ui.press({ key: 'lancer-review' })
+  await ui.press({ key: 'confirmer' })
+  expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #58'])
   await ui.unmount()
 })
 
@@ -649,6 +666,13 @@ test('règles : réglages, réponses, commandes', () => {
   const s = { ...SOURCES_VIDES, moi: 'moi', prs: { etat: '', liste: lirePrs(PRS) ?? [] } }
   expect(prsVisibles(s, [], false)).toMatchObject({ visibles: [{ n: 57 }], masquees: 1 })
   expect(prsVisibles(s, [{ cle: 'A', titre: '', etat: '', ordre: 0, branche: 'b' }], false).visibles.length).toBe(2)
+  const [mienne, lea] = lirePrs(PRS) ?? []
+  const autre = { ...lea!, n: 60 }
+  const avec = (liste: typeof s.prs.liste) => ({ ...s, prs: { etat: '', liste } })
+  // En tête, sans doublon ; #12, trop ancienne pour la liste, est ajoutée ; les autres restent masquées.
+  expect(prsVisibles(avec(marquerDemandees([mienne!, lea!, autre], [lea!, { ...lea!, n: 12 }])), [], false))
+    .toMatchObject({ visibles: [{ n: 58, demandee: true }, { n: 12 }, { n: 57 }], masquees: 1 })
+  expect(marquerDemandees([mienne!], [])).toEqual([mienne!])
   expect(lireCache('{"date":1}')).toBeUndefined()
 })
 

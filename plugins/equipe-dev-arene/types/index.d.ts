@@ -126,6 +126,7 @@ export type TicketSource = { cle: string; titre: string; type: string; statut: s
 /** alerte.json : l'alerte donnée à la main, et les tickets critiques qu'on a choisi d'ignorer. `demo` : départ de l'exemple, jamais écrit. */
 export type Alerte = { raison?: string; ignores: string[]; demo?: number }
 export type Verification = '' | 'ok' | 'echec' | 'encours'
+/** `demandee` : la relecture de l'utilisateur est demandée sur GitHub. */
 export type PullRequest = {
   n: number
   titre: string
@@ -134,6 +135,7 @@ export type PullRequest = {
   brouillon: boolean
   ci: Verification
   avis: string
+  demandee?: boolean
 }
 /** Ce que Jira et GitHub ont répondu. `etat` vide : tout va bien ; sinon, ce qui cloche. */
 export type Sources = {
