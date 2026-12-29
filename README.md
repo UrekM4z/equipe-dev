@@ -98,7 +98,7 @@ Fais un fork, édite `plugins/equipe-dev/`, lance `./tests/test.sh`, augmente `v
 ## Le village
 
 Un village fantasy qui montre l'équipe en direct : chaque agent a son bâtiment et les tickets voyagent de l'un à l'autre.
-Un clic ouvre une discussion, un ticket ou une PR, et permet de lancer une quête, une relecture ou un test. Un dragon attaque en cas de bug critique.
+Un clic sur un personnage montre le déroulé de son travail, et une bulle dit ce qui t'attend. Pour agir, tu parles au Chef dans la conversation. Un dragon attaque en cas de bug critique.
 
 C'est un plugin à part (`equipe-dev-arene`), facultatif, qui complète l'équipe. Il demande une version récente de Claude Code. Une fois la marketplace ajoutée (étape 1) :
 ```bash

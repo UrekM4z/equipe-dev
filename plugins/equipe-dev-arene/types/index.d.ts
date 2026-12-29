@@ -1,5 +1,11 @@
 export type Role = 'lead' | 'frontend' | 'backend' | 'testeur' | 'reviewer'
 
+export type Etape = { heure: number; texte: string }
+/** Le travail d'un agent. `fin` absent : en cours. */
+export type Travail = { id: string; role: Role; mission: string; cle?: string; debut: number; fin?: number; etapes: Etape[]; rapport?: string; rate?: boolean }
+/** Les derniers travaux finis de chaque personnage, gardés par projet. */
+export type Travaux = Partial<Record<Role, Travail[]>>
+
 /** Un agent d'equipe-dev en train de travailler. */
 export type Actif = {
   id: string
@@ -8,6 +14,9 @@ export type Actif = {
   /** Clé du ticket, absente tant qu'on ne la connaît pas. */
   cle?: string
   action: string
+  /** Arrivée, et ce qu'il a fait depuis, dans l'ordre. */
+  debut?: number
+  etapes?: Etape[]
   /** XP déjà pris sur cette mission, pour les plafonds. */
   gains?: { edits?: number; tests?: number }
   /** XP vraiment reçu sur cette mission, plafond du jour compris. */
@@ -22,6 +31,8 @@ export type Ticket = {
   ordre: number
   pr?: number
   branche?: string
+  /** Questions du Chef sans réponse. */
+  questions?: string[]
 }
 
 export type Village = {
@@ -51,11 +62,6 @@ export type Trafic = {
   demo?: number
 }
 
-/** Un message d'un fil de discussion. */
-export type Message = { de: 'moi' | 'agent' | 'info'; texte: string; heure: number }
-/** Les fils, par clé `<rôle>|<ticket>` ; le fil général du Chef est `lead|general`. */
-export type Fils = Record<string, Message[]>
-
 export type Saison = 'printemps' | 'ete' | 'automne' | 'hiver'
 /** Ce qu'un personnage a gagné. `duJour` ne vaut que pour `jour` (AAAA-MM-JJ local). */
 export type FichePerso = {
@@ -78,21 +84,11 @@ export type Quete = { cle: string; titre: string; pr?: number; fin?: number; xp:
 /** Gardées par projet, de la plus récente à la plus ancienne. `ouvertes` : l'XP des tickets pas encore livrés. */
 export type Chroniques = { finies: Quete[]; ouvertes: Record<string, Quete['xp']> }
 
-export type Onglet = 'discussion' | 'fiche' | 'quetes' | 'chroniques' | 'prs' | 'tests' | 'veille' | 'projet'
-
-/** Où part ce qu'on lance ou ce qu'on dit. */
-export type Envoi =
-  | { par: 'agent'; agentId: string; texte: string }
-  | { par: 'conversation'; texte: string }
-  | { par: 'commande'; commande: string; args: string }
-
-/** Une action qui attend la confirmation de l'utilisateur. */
-export type Demande = { titre: string; envoi: Envoi; fil?: string }
-/** Ce qui est coché ou en attente dans la fenêtre ouverte. */
-export type Choix = { coches?: string[]; securite?: boolean; toutes?: boolean; tout?: boolean; page?: number; demande?: Demande }
-/** La fenêtre ouverte dans le village, une seule à la fois. */
-export type Fenetre = Choix &
-  ({ type: 'agent'; role: Role; onglet: Onglet; sujet?: string } | { type: 'ticket'; cle: string })
+export type Onglet = 'travail' | 'suivi' | 'chroniques' | 'veille' | 'prs' | 'fiche'
+/** La fenêtre ouverte dans le village, une seule à la fois. `travail` : celui qu'on regarde ; `toutes`, `tout` et `page` : ce que la liste montre. */
+export type Fenetre =
+  | { type: 'agent'; role: Role; onglet: Onglet; travail?: string; toutes?: boolean; tout?: boolean; page?: number }
+  | { type: 'ticket'; cle: string }
 
 export type Passage = { agentId: string; statut: 'encours' | 'termine'; session: string; date: string }
 /** agents.json : pour chaque ticket et chaque rôle, le dernier agent passé dessus. Lu aussi par /equipe-dev:parler. */
@@ -150,8 +146,8 @@ declare module 'claude-code' {
   interface PluginState {
     'equipe-dev-arene': {
       village: Shaped<Village>
-      fils: Shaped<Fils>
-      fenetre: Shaped<{ ouverte?: Fenetre; annonce?: string }>
+      travaux: Shaped<Travaux>
+      fenetre: Shaped<{ ouverte?: Fenetre }>
       projet: Shaped<Projet>
       sources: Shaped<Sources>
       trafic: Shaped<Trafic>

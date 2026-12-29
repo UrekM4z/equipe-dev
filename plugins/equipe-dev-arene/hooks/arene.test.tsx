@@ -3,7 +3,9 @@ import type { TestBody } from 'claude-code/testing'
 
 import { CHRONIQUES_VIDES, MAX_QUETES, crediter, dateCourte, lireChroniques, tenir, xpDe } from './chroniques'
 import { MAX_SVG, cadrer, colonnes as zonesDe, decor, vie, vuePanneau, vuePleine } from './dessin'
-import { GENERAL, ajouterMessage, envoiDe, lireVeille, noterPassages, sujetsDe } from './discussion'
+import { ANNONCES_VIDES, CALME, annonce, attentesDe, enBref, guetter } from './attente'
+import { lireVeille, noterPassages } from './projet'
+import { TRAVAUX_VIDES, ajouterEtape, duree, finir, lireTravaux, ranger, travauxDe } from './travaux'
 import { HAUTEUR_FIL, dessinFil, enLignes } from './fil'
 import { TRAFIC_VIDE, TRONCON, avancer, demonstration, enRoute, etapes, chargement, lignes, renvoyes, suiviDe } from './trajets'
 import type { Trajet } from '../types'
@@ -15,7 +17,7 @@ import {
 } from './jeu'
 import { ambiance, auras, eclat } from './magie'
 import { ALERTE_VIDE, dangers, enClair, eteindre, lireAlerte } from './incident'
-import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, marquerDemandees, occupe, prsVisibles, quete, relecture } from './sources'
+import { SOURCES_VIDES, lireCache, lireIssues, lireJira, lirePrs, lireReglages, marquerDemandees, occupe, prsVisibles } from './sources'
 import { ROLES, VIDE, cleDans, lignesAgents, lignesTickets, lireTickets, NOMS_ROLES } from './etat'
 
 const PANNEAU = {
@@ -281,7 +283,6 @@ const textes = async (ui: Ui) => {
   const lu = fil.map(x => x.replace(/<style>.*?<\/style>/, '').replace(/<\/text>\s*/g, ' ').replace(/<[^>]*>/g, ''))
   return [...(await ui.findAll({ type: 'Text' })).map(t => t.text), ...lu].join('\n')
 }
-const champ = async (ui: Ui) => String((await ui.find({ type: 'Input' }))?.key)
 
 test('cliquer sur un bâtiment ouvre sa fenêtre, ✕ la ferme, dans les deux largeurs', async ($, on) => {
   monde(on)
@@ -324,144 +325,217 @@ test('les fenêtres se dessinent sur toutes les surfaces', async ($, on) => {
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANNEAU, surface })
     await ui.press({ key: 'ticket-VIL-1' })
-    await ui.press({ key: 'parler-backend' })
-    expect((await ui.findAll({ type: 'Input' })).length).toBe(1)
+    await ui.press({ key: 'voir-travail-backend' })
+    expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toContain('VIL-1 · Connexion')
     await ui.press({ key: 'fermer' })
-    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'parler-au-chef' })
+    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'zone-lead-1' })
     await ui.press({ key: 'onglet-veille' })
-    await ui.press({ key: 'onglet-projet' })
     const vu = (await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')
-    expect(vu).toContain('Makefile')
+    expect(vu).toContain('commit abcdef')
     await ui.press({ key: 'fermer' })
     await ui.unmount()
   }
 })
 
-test('parler au Chef : le message part une fois, sa réponse revient dans le fil', async ($, on) => {
+test('un clic sur un agent montre le déroulé de son travail, puis son compte rendu, gardés sur la machine', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.input({ key: await champ(ui), text: 'Où en est-on ?' })
-  expect(m.envois).toEqual([{ texte: 'Où en est-on ?' }])
-  await $.turn.start({ text: 'Où en est-on ?', turnId: 't1' } as never)
-  await $.turn.complete({ turnId: 't1', answer: 'Deux tickets en cours.', reason: 'answer', isAborted: false, durationMs: 1 } as never)
-  const vu = await textes(ui)
-  expect(vu).toContain('Deux tickets en cours.')
-  expect(vu.split('Où en est-on ?').length).toBe(2)
-  // La conversation générale n'est pas gardée d'une session à l'autre.
-  expect(JSON.stringify(m.garde)).not.toContain('Où en est-on')
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'CLE=VIL-1')
+  await $.tool.call({ tool: 'Read', file_path: '/projet/route.py', agentId: 'a1' })
+  await $.tool.call({ tool: 'Read', file_path: '/projet/route.py', agentId: 'a1' })
+  await m.horloge.advance(12 * 60_000)
+  await $.tool.call({ tool: 'Bash', command: 'pytest', agentId: 'a1' } as never)
+  for (const colonnes of [60, 140]) {
+    const ui = await monter($, colonnes)
+    await ui.press({ key: 'zone-backend-2' })
+    const vu = await textes(ui)
+    expect(vu).toContain('En cours depuis 12 min')
+    // La même action deux fois de suite n'est notée qu'une fois.
+    expect(vu.split('lit route.py').length - 1).toBe(1)
+    expect(vu).toContain('teste avec pytest')
+    expect(vu).toContain('🟠 Arbre')
+    await ui.press({ key: 'fermer' })
+    await ui.unmount()
+  }
+  const ui = await monter($, 140)
+  await ui.press({ key: 'zone-backend-2' })
+  await $.agent.report({ ...rapport('a1'), text: '**Connexion** prête.' })
+  expect(await textes(ui)).toContain('Terminé à l’instant · a duré 12 min')
+  expect(await textes(ui)).toContain('Connexion prête.')
+  // Le suivant ne prend pas la place du travail qu'on regarde par son ticket.
+  await lancer($, 'equipe-dev:backend', 'Export', 'CLE=VIL-2')
+  await ui.press({ key: 'travail-a1' })
+  expect(await textes(ui)).toContain('Connexion prête.')
+  await ui.unmount()
+  expect(m.garde[`travaux:${ETAT}`]).toMatchObject({ backend: [{ id: 'a1', cle: 'VIL-1', rapport: '**Connexion** prête.' }] })
+  expect(JSON.parse(m.tous[`${ETAT}/agents.json`] ?? '{}')['VIL-1'].backend).toMatchObject({ agentId: 'a1', statut: 'termine', session: 'session-1' })
+})
+
+test('un agent tué est marqué arrêté, pas terminé', async ($, on) => {
+  const m = monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:testeur', 'Tester', 'CLE=VIL-1')
+  if (m.agents[0]) m.agents[0].status = 'killed'
+  await m.horloge.advance(2000)
+  const ui = await monter($, 140)
+  await ui.press({ key: 'zone-testeur-3' })
+  expect(await textes(ui)).toContain('Arrêté')
   await ui.unmount()
 })
 
-test('la discussion défile : tous les messages sont là, sans bouton, dans une hauteur limitée', async ($, on) => {
-  monde(on)
+test('un compte rendu qui arrive après coup est quand même gardé', async ($, on) => {
+  const m = monde(on)
   await $.session.start(DEMARRAGE)
-  for (let i = 1; i <= 15; i++) {
-    await $.turn.start({ text: `question ${i}`, turnId: `t${i}` } as never)
-    await $.turn.complete({ turnId: `t${i}`, answer: `**réponse ${i}** <b> ${'mot '.repeat(200)}FIN${i}`, reason: 'answer', isAborted: false, durationMs: 1 } as never)
-  }
-  for (const colonnes of [60, 140]) {
-    const ui = await monter($, colonnes)
-    await ui.press({ key: 'parler-au-chef' })
-    const fil = (await ui.findAll({ type: 'Svg' })).find(x => x.props.isInteractive)
-    const source = String(fil?.props.source)
-    for (const texte of ['question 1<', 'réponse 1 &lt;b&gt;', 'FIN1<', 'FIN15<']) expect(source).toContain(texte)
-    expect(Number(fil?.props.height)).toBe(HAUTEUR_FIL)
-    expect(await ui.find({ type: 'Button', key: 'tout-lire' })).toBeUndefined()
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'CLE=VIL-1')
+  if (m.agents[0]) m.agents[0].status = 'completed'
+  await m.horloge.advance(2000)
+  await $.agent.report({ ...rapport('a1'), text: 'Prêt.' })
+  expect(m.garde[`travaux:${ETAT}`]).toMatchObject({ backend: [{ id: 'a1', rapport: 'Prêt.' }] })
+})
+
+test('le village se regarde : aucun champ, aucun envoi, quelle que soit la page', async ($, on) => {
+  const m = mondeRelie(on)
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-9': { titre: 'Export', etat: 'a-valider', ordre: 1, questions: ['Quel format ?'], pr: 57, branche: 'a' } } })
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:reviewer', 'Relire', 'CLE=VIL-9')
+  await $.command.run({ command: 'arene', args: 'sync' } as never)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANNEAU, surface }) as Ui
+    // On ouvre tout ce qui s'ouvre, page après page.
+    const vus = new Set<string>()
+    for (let reste = true; reste;) {
+      const suivant = (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).find(k => !vus.has(k))
+      reste = suivant !== undefined
+      if (suivant === undefined) break
+      vus.add(suivant)
+      await ui.press({ key: suivant })
+      expect(await ui.find({ type: 'Input' })).toBeUndefined()
+      expect(await ui.find({ type: 'Select' })).toBeUndefined()
+    }
+    expect(vus.size > 8).toBe(true)
     await ui.unmount()
   }
+  expect(m.envois).toEqual([])
+})
+
+test('questions, plans et relectures : la bulle les compte, la fenêtre du Chef les détaille', async ($, on) => {
+  const m = mondeRelie(on)
+  m.reponse.demandees = JSON.stringify([{ ...JSON.parse(PRS)[1], isDraft: false }])
+  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: {
+    'VIL-8': { titre: 'Menu', etat: 'suspendu', ordre: 1, questions: ['Garder le choix ? | conseil : oui'] },
+    'VIL-9': { titre: 'Export', etat: 'a-valider', ordre: 2 },
+  } })
+  await $.session.start(DEMARRAGE)
+  await $.command.run({ command: 'arene', args: 'sync' } as never)
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    for (const largeur of [60, 140]) {
+      const vu = await lire($, surface, largeur)
+      for (const x of ['❓ 1 question<', '✋ 1 plan à valider<', '🔎 1 relecture<', '❓ question posée']) expect(vu).toContain(x)
+    }
+  }
+  expect(await lire($, 'terminal')).toContain('Le Chef t’attend : 1 question, 1 plan à valider, 1 relecture')
+  const ui = await monter($, 140)
+  await ui.press({ key: 'zone-lead-1' })
+  const vu = await textes(ui)
+  for (const x of ['VIL-8 · Menu', 'Garder le choix ? Conseil : oui', 'Plan à valider', 'PR #58 · Celle de Léa', '« ok pour VIL-8 »']) expect(vu).toContain(x)
+  await ui.press({ key: 'fermer' })
+  await ui.press({ key: 'ticket-VIL-8' })
+  expect(await textes(ui)).toContain('Garder le choix ?')
+  await ui.unmount()
+})
+
+test('une seule notification pour ce qui arrive ensemble, et jamais deux fois la même', async ($, on) => {
+  const m = monde(on, { [`${ETAT}/tickets.json`]: '{"tickets":{}}' })
+  await $.session.start(DEMARRAGE)
+  const plan = (cle: string, ordre: number) => [cle, { titre: 'T', etat: 'a-valider', ordre }]
+  const poser = (...plans: unknown[][]) => {
+    m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: Object.fromEntries(plans as never) })
+  }
+  poser(plan('VIL-1', 1))
+  await m.horloge.advance(6000)
+  poser(plan('VIL-1', 1), plan('VIL-2', 2))
+  await m.horloge.advance(6000)
+  expect(m.toasts).toEqual([])
+  await m.horloge.advance(60_000)
+  expect(m.toasts).toEqual(['👑 Le Chef t’attend : 2 plans à valider (VIL-1, VIL-2)'])
+})
+
+test('le déroulé défile : toutes les étapes et le compte rendu sont là, dans une hauteur limitée', async ($, on) => {
+  monde(on)
+  await $.session.start(DEMARRAGE)
+  await lancer($, 'equipe-dev:backend', 'Connexion', 'CLE=VIL-1')
+  for (let i = 1; i <= 30; i++) await $.tool.call({ tool: 'Read', file_path: `/projet/f${i}.py`, agentId: 'a1' })
+  await $.agent.report({ ...rapport('a1'), text: `**Fini** <b> ${'mot '.repeat(200)}FIN` })
+  const ui = await monter($, 140)
+  await ui.press({ key: 'zone-backend-2' })
+  const dessin = (await ui.findAll({ type: 'Svg' })).find(x => x.props.isInteractive)
+  for (const texte of ['lit f1.py<', 'lit f30.py<', 'Fini &lt;b&gt;', 'FIN<']) expect(String(dessin?.props.source)).toContain(texte)
+  expect(Number(dessin?.props.height)).toBe(HAUTEUR_FIL)
+  await ui.unmount()
 })
 
 test('règles : découpage du texte et poids du dessin', () => {
   const long = 'x'.repeat(300)
   expect(enLignes(long, 200).join('')).toBe(long)
   expect(enLignes('un deux\n\ntrois', 500)).toEqual(['un deux', '', 'trois'])
-  const messages = Array.from({ length: 40 }, (_, i) => ({ de: 'agent' as const, texte: `n${i} ${'&<\n'.repeat(500)}`, heure: 0 }))
-  const { source } = dessinFil(messages, 250)
+  const blocs = Array.from({ length: 40 }, (_, i) => ({ genre: 'rapport' as const, texte: `n${i} ${'&<\n'.repeat(500)}`, heure: 0 }))
+  const { source } = dessinFil(blocs, 250)
   expect(source.length <= MAX_SVG).toBe(true)
   // Si tout ne tient pas, ce sont les plus anciens qui tombent.
   expect(source).toContain('>n39 ')
   expect(source).not.toContain('>n0 ')
-  expect(dessinFil(messages.slice(0, 1).map(m => ({ ...m, texte: 'court' })), 250).hauteur < 80).toBe(true)
+  expect(dessinFil([{ genre: 'fait', texte: 'court', heure: 0 }], 250).hauteur < 80).toBe(true)
 })
 
-test('le bouton Envoyer envoie le texte tapé, et rien quand le champ est vide', async ($, on) => {
-  const m = monde(on)
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'envoyer' })
-  expect(m.envois).toEqual([])
-  await ui.input({ key: await champ(ui), text: 'Bonjour', kind: 'change' })
-  await ui.press({ key: 'envoyer' })
-  await ui.press({ key: 'envoyer' })
-  expect(m.envois).toEqual([{ texte: 'Bonjour' }])
-  await ui.unmount()
+test('règles : travaux finis, limites, contenu abîmé', () => {
+  const actif = (id: string) => ({ id, role: 'backend' as const, mission: 'm', action: '', debut: 1000 })
+  let etapes = ajouterEtape(actif('a'), 'un', 1)
+  for (let i = 0; i < 60; i++) etapes = ajouterEtape({ ...actif('a'), etapes }, `e${i}`, i)
+  expect(etapes?.length).toBe(40)
+  expect(ajouterEtape({ ...actif('a'), etapes }, 'e59', 99)).toBe(etapes)
+  const t = ranger(TRAVAUX_VIDES, Array.from({ length: 9 }, (_, i) => finir(actif(`a${i}`), 2000, { rapport: 'x'.repeat(5000) })))
+  expect(t.backend?.map(x => x.id)).toEqual(['a8', 'a7', 'a6', 'a5', 'a4', 'a3'])
+  expect(t.backend?.[0]?.rapport?.length).toBe(1501)
+  expect(lireTravaux(JSON.parse(JSON.stringify(t)))).toEqual(t)
+  expect(lireTravaux({ backend: [3, { id: 'z', etapes: 'non' }], intrus: [{ id: 'a' }] })).toEqual({ backend: [{ id: 'z', role: 'backend', mission: '', debut: 0, fin: 0, etapes: [] }] })
+  expect(lireTravaux('non')).toEqual({})
+  // En cours d'abord, et jamais deux fois le même.
+  expect(travauxDe('backend', { ...VIDE, actifs: { a8: actif('a8') } }, t).map(x => x.id)).toEqual(['a8', 'a7', 'a6', 'a5', 'a4', 'a3'])
+  expect([duree(20_000), duree(5 * 60_000), duree(65 * 60_000)]).toEqual(['moins d’une minute', '5 min', '1 h 05'])
 })
 
-test('une commande tapée au Chef est lancée comme une commande', async ($, on) => {
-  const m = monde(on)
-  on('command.run', { command: 'equipe-dev:ronde' }, (_, e) => {
-    m.envois.push({ texte: `commande ${e.command} ${e.args}` })
-    return { text: '' }
-  })
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.input({ key: await champ(ui), text: '/equipe-dev:ronde VIL-1' })
-  expect(m.envois).toEqual([{ texte: 'commande equipe-dev:ronde VIL-1' }])
-  await ui.unmount()
+test('règles : ce qui attend l’utilisateur, et quand le dire', () => {
+  const t = (cle: string, etat: string, ...questions: string[]) => ({ cle, titre: '', etat, ordre: 1, questions })
+  const liste = attentesDe([t('A', 'suspendu', 'q1', 'q2'), t('B', 'a-valider', 'q3'), t('C', 'suspendu'), t('D', 'encours', 'vieille'), t('E', 'livre', 'vieille')], [])
+  expect(enBref(liste)).toBe('3 questions, 1 plan à valider')
+  expect(annonce(liste)).toContain('(A, B)')
+  const pr = { n: 5, titre: '', auteur: '', branche: '', brouillon: false, ci: '' as const, avis: '' }
+  const relectures = attentesDe([], [{ ...pr, demandee: true }, pr, { ...pr, n: 6, brouillon: true, demandee: true }])
+  expect(relectures.map(a => a.cle)).toEqual(['PR #5'])
+  const attendre = (a: typeof ANNONCES_VIDES, l: typeof liste, quand: number) => guetter(guetter(a, l, quand).suivant, l, quand + CALME)
+  const un = attendre(ANNONCES_VIDES, relectures, 1000)
+  expect(un.dire.length).toBe(1)
+  // GitHub en panne puis revenu : pas de deuxième annonce. Un plan réglé puis refait : si.
+  expect(attendre(guetter(un.suivant, [], 50_000).suivant, relectures, 60_000).dire).toEqual([])
+  const plan = attentesDe([t('B', 'a-valider')], [])
+  const deux = attendre(ANNONCES_VIDES, plan, 1000)
+  expect(attendre(guetter(deux.suivant, [], 50_000).suivant, plan, 60_000).dire.length).toBe(1)
 })
 
-test('parler à un agent au travail lui parle en direct, son rapport arrive dans le fil gardé', async ($, on) => {
+test('/arene pause et reprendre', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
-  await lancer($, 'equipe-dev:backend', 'Connexion', 'VIL-1')
-  const ui = await monter($)
-  await ui.press({ key: 'ticket-VIL-1' })
-  await ui.press({ key: 'parler-backend' })
-  await ui.input({ key: await champ(ui), text: 'Ajoute un test' })
-  expect(m.envois.map(e => e.texte)).toEqual(['Ajoute un test'])
-  expect(m.envois[0]?.a).toContain('a1')
-  await $.agent.report({ ...rapport('a1'), text: 'Test ajouté.' })
-  expect(await textes(ui)).toContain('Test ajouté.')
-  expect(JSON.stringify(m.garde)).toContain('Test ajouté.')
-  // Le skill `parler` retrouve l'agent, maintenant terminé.
-  expect(JSON.parse(m.tous[`${ETAT}/agents.json`] ?? '{}')['VIL-1'].backend).toMatchObject({ agentId: 'a1', statut: 'termine', session: 'session-1' })
-  await ui.input({ key: await champ(ui), text: 'Et "la doc" ?' })
-  expect(m.envois[1]).toEqual({ texte: 'Transmets avec /equipe-dev:parler : VIL-1 sorcier "Et ’la doc’ ?"' })
-  await ui.unmount()
-})
-
-test('un agent sans ticket qui finit ne fait pas glisser la discussion sur un autre ticket', async ($, on) => {
-  const m = monde(on)
-  await $.session.start(DEMARRAGE)
-  await lancer($, 'equipe-dev:reviewer', 'Relire la PR 12')
-  const ui = await monter($)
-  await ui.press({ key: 'ticket-a1' })
-  await ui.input({ key: await champ(ui), text: 'Regarde les tests' })
-  expect(m.envois.length).toBe(1)
-  await $.agent.report({ ...rapport('a1'), subagentType: 'equipe-dev:reviewer', text: 'Rien à signaler.' })
-  const vu = await textes(ui)
-  expect(vu).toContain('Rien à signaler.')
-  expect(vu).toContain('terminée')
-  expect(await ui.find({ type: 'Input' })).toBeUndefined()
-  await ui.unmount()
-})
-
-test('la pause de la veille se pose et se retire', async ($, on) => {
-  const m = monde(on)
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'onglet-veille' })
-  await ui.press({ key: 'pause' })
+  const arene = async (args: string) => (await $.command.run({ command: 'arene', args } as never)).text
+  expect(await arene('pause')).toContain('en pause')
   expect(`${ETAT}/pause` in m.tous).toBe(true)
+  const ui = await monter($)
+  await ui.press({ key: 'zone-lead-1' })
+  await ui.press({ key: 'onglet-veille' })
   expect(await textes(ui)).toContain('en pause')
-  await ui.press({ key: 'pause' })
-  expect(`${ETAT}/pause` in m.tous).toBe(false)
   await ui.unmount()
+  await arene('reprendre')
+  expect(`${ETAT}/pause` in m.tous).toBe(false)
+  expect(await arene('reprendre')).toContain('reprend')
 })
 
 test('un agents.json illisible n’est jamais écrasé', async ($, on) => {
@@ -472,20 +546,10 @@ test('un agents.json illisible n’est jamais écrasé', async ($, on) => {
   expect(m.tous[`${ETAT}/agents.json`]).toBe('{"VIL')
 })
 
-test('règles : sujets, envois, passages, veille', () => {
-  const tickets = lireTickets(FILE) ?? []
-  const v = { ...VIDE, tickets }
-  expect(sujetsDe('lead', v, {}).map(s => s.id)).toEqual([GENERAL, 'VIL-1', 'VIL-2'])
+test('règles : passages, veille', () => {
   const passe = { agentId: 'x', statut: 'termine', session: 's', date: '2026-01-01' } as const
-  expect(sujetsDe('backend', v, { 'VIL-1': { backend: passe } }).map(s => `${s.id} ${s.statut}`)).toEqual(['VIL-2 avenir', 'VIL-1 termine'])
-  expect(envoiDe('lead', { id: 'VIL-2', libelle: '', statut: 'avenir' }, 'go')).toEqual({ par: 'conversation', texte: '[VIL-2] go' })
-  const general = { id: GENERAL, libelle: '', statut: 'general' } as const
-  expect(envoiDe('lead', general, '/equipe-dev:ronde VIL-1')).toEqual({ par: 'commande', commande: 'equipe-dev:ronde', args: 'VIL-1' })
   const passages = { 'VIL-1': { backend: passe } }
   expect(noterPassages(passages, VIDE, [], 's', 'd')).toBe(passages)
-  let fils = {}
-  for (let i = 0; i < 50; i++) fils = ajouterMessage(fils, 'a|b', { de: 'moi', texte: `m${i}`, heure: 0 })
-  expect((fils as Record<string, unknown[]>)['a|b']?.length).toBe(40)
   const json = JSON.stringify({ etat: 'active', derniere: '2026-12-22T11:00:00+01:00', intervalle: 120, jira: { etat: 'OK', suivis: 3 } })
   const t = Date.parse('2026-12-22T10:00:00Z')
   expect(lireVeille(json, t + 60_000)).toMatchObject({ active: true, sources: [{ nom: 'Jira', suivis: 3 }] })
@@ -525,51 +589,17 @@ function mondeRelie(on: On, reglages: unknown = REGLAGES, statut = 200) {
   return { ...m, appels, reponse }
 }
 
-test('confier des tickets : rien ne part avant la confirmation', async ($, on) => {
-  const m = mondeRelie(on)
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'onglet-quetes' })
-  await ui.press({ key: 'relire' })
-  // VIL-1 est déjà en cours dans la file : visible, mais pas à cocher.
-  expect(await ui.find({ type: 'Button', key: 'choix-VIL-1' })).toBeUndefined()
-  expect(await textes(ui)).toContain('déjà en cours')
-  await ui.press({ key: 'lancer-quete' })
-  expect(await ui.find({ type: 'Button', key: 'confirmer' })).toBeUndefined()
-  await ui.input({ key: 'consigne-lead', text: 'sans migration', kind: 'change' })
-  await ui.press({ key: 'choix-VIL-51' })
-  await ui.press({ key: 'choix-VIL-52' })
-  await ui.press({ key: 'lancer-quete' })
-  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-51 VIL-52 (consigne : sans migration)')
-  await ui.press({ key: 'annuler' })
-  expect(m.envois).toEqual([])
-  await ui.press({ key: 'lancer-quete' })
-  await ui.press({ key: 'confirmer' })
-  expect(m.envois.length).toBe(1)
-  expect(m.envois[0]?.texte).toContain('/equipe-dev:feature VIL-51 VIL-52')
-  expect(await textes(ui)).toContain('Demande envoyée')
-  await ui.unmount()
-})
-
-test('faire relire et tester une PR ; celles des autres restent masquées par défaut', async ($, on) => {
-  const m = mondeRelie(on)
+test('les PR des autres restent masquées par défaut, un bouton les montre', async ($, on) => {
+  mondeRelie(on)
   await $.session.start(DEMARRAGE)
   const ui = await monter($)
   await ui.press({ key: 'zone-reviewer-4' })
-  await ui.press({ key: 'relire' })
+  await ui.press({ key: 'onglet-prs' })
   expect(await textes(ui)).toContain('CI ✅')
   expect(await textes(ui)).not.toContain('Celle de Léa')
   await ui.press({ key: 'toutes' })
   expect(await textes(ui)).toContain('Celle de Léa')
-  await ui.press({ key: 'choix-#57' })
-  await ui.press({ key: 'securite' })
-  await ui.press({ key: 'lancer-review' })
-  await ui.press({ key: 'confirmer' })
-  await ui.press({ key: 'zone-testeur-3' })
-  await ui.press({ key: 'tester-#57' })
-  await ui.press({ key: 'confirmer' })
-  expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #57 --securite', '/equipe-dev:tester #57'])
+  expect((await ui.findAll({ type: 'Link' })).map(l => String(l.props.href))).toContain('https://github.com/moi/village/pull/57')
   await ui.unmount()
 })
 
@@ -579,89 +609,47 @@ test('une PR où ma relecture est demandée est visible sans rien ouvrir', async
   await $.session.start(DEMARRAGE)
   const ui = await monter($)
   await ui.press({ key: 'zone-reviewer-4' })
-  await ui.press({ key: 'relire' })
+  await ui.press({ key: 'onglet-prs' })
   expect(await textes(ui)).toContain('Celle de Léa')
   expect(await textes(ui)).toContain('ta relecture est demandée')
   expect(await ui.find({ type: 'Button', key: 'toutes' })).toBeUndefined()
-  await ui.press({ key: 'choix-#58' })
-  await ui.press({ key: 'lancer-review' })
-  await ui.press({ key: 'confirmer' })
-  expect(m.envois.map(e => e.texte)).toEqual(['/equipe-dev:review #58'])
   await ui.unmount()
 })
 
-test('au-delà de quatre tickets, un bouton montre les autres', async ($, on) => {
-  const m = mondeRelie(on)
-  m.reponse.corps = JSON.stringify({ issues: Array.from({ length: 13 }, (_, i) => ({ key: `VIL-${i + 60}`, fields: { summary: 'T' } })) })
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'onglet-quetes' })
-  await ui.press({ key: 'relire' })
-  expect(await ui.find({ type: 'Button', key: 'choix-VIL-72' })).toBeUndefined()
-  await ui.press({ key: 'tout-voir' })
-  await ui.press({ key: 'choix-VIL-72' })
-  await ui.press({ key: 'lancer-quete' })
-  expect(await textes(ui)).toContain('/equipe-dev:feature VIL-72')
-  await ui.unmount()
-})
-
-test('un plan se valide depuis sa fiche', async ($, on) => {
-  const m = mondeRelie(on)
-  m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-9': { titre: 'Export', etat: 'a-valider', ordre: 1 } } })
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'ticket-VIL-9' })
-  await ui.press({ key: 'valider' })
-  expect(m.envois).toEqual([])
-  await ui.press({ key: 'confirmer' })
-  expect(m.envois.map(e => e.texte)).toEqual(['[VIL-9] Je valide le plan de VIL-9, tu peux le lancer.'])
-  await ui.unmount()
-})
-
-test('Jira en panne : le message est clair, la liste précédente reste, le jeton n’est écrit nulle part', async ($, on) => {
+test('Jira en panne : la liste précédente reste, le jeton n’est écrit nulle part', async ($, on) => {
   const m = mondeRelie(on)
   await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'onglet-quetes' })
-  await ui.press({ key: 'relire' })
+  const relire = () => $.command.run({ command: 'arene', args: 'sync' } as never)
+  await relire()
   m.reponse.statut = 401
-  await ui.press({ key: 'relire' })
-  const vu = await textes(ui)
-  expect(vu).toContain('Jira refuse le jeton (401)')
-  expect(vu).toContain('VIL-51')
+  await relire()
+  const lues = JSON.parse(m.tous[`${ETAT}/sources.json`] ?? '{}')
+  expect(lues.tickets.etat).toContain('Jira refuse le jeton (401)')
+  expect(JSON.stringify(lues.tickets.liste)).toContain('VIL-51')
   const jeton = btoa('a@b.c:SECRET')
   expect(m.appels[0]?.auth).toBe(`Basic ${jeton}`)
-  const partout = JSON.stringify([m.garde, m.tous[`${ETAT}/sources.json`], vu])
+  const partout = JSON.stringify([m.garde, lues])
   expect(partout).not.toContain('SECRET')
   expect(partout).not.toContain(jeton)
-  await ui.unmount()
 })
 
 test('le jeton ne part jamais vers un autre site qu’Atlassian', async ($, on) => {
   const m = mondeRelie(on, { ...REGLAGES, jira: { site: 'https://pirate.example', jql: 'x' } })
   await $.session.start(DEMARRAGE)
-  const ui = await monter($)
-  await ui.press({ key: 'parler-au-chef' })
-  await ui.press({ key: 'onglet-quetes' })
-  await ui.press({ key: 'relire' })
+  await $.command.run({ command: 'arene', args: 'sync' } as never)
   expect(m.appels).toEqual([])
-  expect(await textes(ui)).toContain('Jira mal configuré')
-  await ui.unmount()
+  expect(m.tous[`${ETAT}/sources.json`]).toContain('Jira mal configuré')
 })
 
-test('règles : réglages, réponses, commandes', () => {
+test('règles : réglages et réponses', () => {
   for (const site of ['http://x.atlassian.net', 'https://x.atlassian.net.pirate.fr', 'https://pirate.fr/.atlassian.net', 'https://a@b.atlassian.net', 'https://<espace>.atlassian.net']) {
     expect(lireReglages(JSON.stringify({ jira: { site } })).site).toBe('')
   }
   expect(lireReglages('{"github":{"depot":"--repo/x"}}').depot).toBe('')
   expect(lireReglages('').autres).toBe(true)
-  // Une clé inattendue n'entre jamais dans une commande.
+  // Une clé inattendue est laissée de côté.
   expect(lireJira(JSON.stringify({ issues: [{ key: 'VIL-1 --x', fields: {} }, { key: 'VIL-2', fields: {} }] }))?.map(t => t.cle)).toEqual(['VIL-2'])
   expect(lireJira('{"errorMessages":[]}')).toBeUndefined()
-  expect(quete('backend', ['VIL-2'], ' a\nb ')).toEqual({ par: 'commande', commande: 'equipe-dev:feature', args: 'VIL-2 (consigne : backend seul, a b)' })
-  expect(relecture(['#1', '#2'], false)).toMatchObject({ args: '#1 #2' })
   expect(occupe('VIL-1', [], [{ cle: 'VIL-1' }])).toContain('agent')
   const s = { ...SOURCES_VIDES, moi: 'moi', prs: { etat: '', liste: lirePrs(PRS) ?? [] } }
   expect(prsVisibles(s, [], false)).toMatchObject({ visibles: [{ n: 57 }], masquees: 1 })
@@ -674,16 +662,6 @@ test('règles : réglages, réponses, commandes', () => {
     .toMatchObject({ visibles: [{ n: 58, demandee: true }, { n: 12 }, { n: 57 }], masquees: 1 })
   expect(marquerDemandees([mienne!], [])).toEqual([mienne!])
   expect(lireCache('{"date":1}')).toBeUndefined()
-})
-
-test('un seul bouton Envoyer : le champ n’en demande pas un second à l’app', async ($, on) => {
-  monde(on)
-  await $.session.start(DEMARRAGE)
-  const ui = await monter($, 140)
-  await ui.press({ key: 'parler-au-chef' })
-  expect((await ui.find({ type: 'Input' }))?.props.submitLabel).toBeUndefined()
-  expect((await textes(ui)).split('Envoyer').length - 1).toBe(1)
-  await ui.unmount()
 })
 
 const ticket = (etat = 'encours', cle = 'VIL-1') => ({ cle, titre: 'Connexion', etat, ordre: 1 })
@@ -814,9 +792,7 @@ test('/arene suivre et /arene demo', async ($, on) => {
   expect(await arene('suivre VIL-404')).toContain('introuvable')
   const ui = await monter($, 140)
   expect(await textes(ui)).toContain('⭐ VIL-2')
-  await ui.press({ key: 'ticket-VIL-2' })
-  await ui.press({ key: 'suivre' })
-  await ui.press({ key: 'fermer' })
+  expect(await arene('suivre')).toContain('dernier ticket')
   expect(await textes(ui)).not.toContain('⭐ VIL-2')
   const avant = m.tous[`${ETAT}/tickets.json`]
   expect(await arene('demo')).toContain('Aucun vrai ticket')
@@ -830,20 +806,20 @@ test('/arene suivre et /arene demo', async ($, on) => {
   await ui.unmount()
 })
 
-test('sans ticket, un bouton lance un exemple complet qui ne touche à rien', async ($, on) => {
+test('sans ticket, /arene demo lance un exemple complet qui ne touche à rien', async ($, on) => {
   const m = monde(on, { [`${ETAT}/tickets.json`]: '{"tickets":{}}' })
   await $.session.start(DEMARRAGE)
   const ui = await monter($, 140)
-  await ui.press({ key: 'exemple' })
+  await $.command.run({ command: 'arene', args: 'demo' } as never)
   expect(await textes(ui)).toContain('Connexion par e-mail')
   expect(await textes(ui)).toContain('→ Arbre')
-  // Le ticket fictif n'ouvre pas de fiche, et le Sorcier fictif ne reçoit pas de message.
+  // Le ticket fictif n'ouvre pas de fiche, et le vrai Sorcier n’a rien fait.
   await ui.press({ key: 'ticket-DEMO-1' })
   expect(await ui.find({ type: 'Button', key: 'fermer' })).toBeUndefined()
   await m.horloge.advance(TRONCON * 1.5)
   expect(await textes(ui)).toContain('🌳 Arbre')
   await ui.press({ key: 'zone-backend-2' })
-  expect(await ui.find({ type: 'Input' })).toBeUndefined()
+  expect(await textes(ui)).toContain('n’a pas encore travaillé ici')
   await ui.press({ key: 'fermer' })
   await m.horloge.advance(TRONCON * 7)
   expect(await textes(ui)).toContain('🔴 1 renvoyé')
@@ -1043,7 +1019,7 @@ test('règles : seul un bug critique ouvert met le feu', () => {
 
 const dessine = async ($: Moteur, bodyColumns = 160) => JSON.stringify(await $.ui.render({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns } } as never))
 
-test('/arene alerte met le feu, « Éteindre le feu » l’arrête, et tout est gardé dans le dossier d’état', async ($, on) => {
+test('/arene alerte met le feu, /arene alerte fin l’arrête, et tout est gardé dans le dossier d’état', async ($, on) => {
   const m = monde(on)
   await $.session.start(DEMARRAGE)
   await $.command.run({ command: 'arene', args: '' } as never)
@@ -1057,16 +1033,15 @@ test('/arene alerte met le feu, « Éteindre le feu » l’arrête, et tout est 
   expect(feu).not.toContain('Le dragon vole dans le ciel')
   expect(await lire($, 'terminal')).toContain('paiement en panne')
 
-  const ui = await $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 160 } })
-  await ui.press({ key: 'eteindre' })
-  await ui.unmount()
+  expect(feu).toContain('/arene alerte fin')
+  await $.command.run({ command: 'arene', args: 'alerte fin' } as never)
   await m.horloge.advance(2000)
   expect(await dessine($)).toContain('Le dragon vole dans le ciel')
   expect(m.toasts.some(t => t.includes('feu est éteint'))).toBe(true)
   expect(JSON.parse(m.tous[`${ETAT}/alerte.json`] ?? '{}').raison).toBeUndefined()
 })
 
-test('un bug critique met le feu et mène à la quête ; livré, le feu s’éteint', async ($, on) => {
+test('un bug critique met le feu ; livré, le feu s’éteint', async ($, on) => {
   const liste = [{ cle: 'VIL-60', titre: 'Paiement impossible', type: 'Bug', statut: 'À faire', critique: true }]
   const m = monde(on, { [`${ETAT}/sources.json`]: JSON.stringify({ ...SOURCES_VIDES, date: 1, tickets: { etat: '', liste } }) })
   await $.session.start(DEMARRAGE)
@@ -1074,10 +1049,6 @@ test('un bug critique met le feu et mène à la quête ; livré, le feu s’éte
   await dessine($)
   await m.horloge.advance(4000)
   expect(await dessine($)).toContain('VIL-60 · Paiement impossible')
-  const ui = await $.ui.mount({ ...PANNEAU, surface: 'desktop', props: { ...PANNEAU.props, bodyColumns: 160 } })
-  await ui.press({ key: 'envoyer-equipe' })
-  await ui.unmount()
-  expect(await dessine($)).toContain('Lancer la quête (1)')
   m.tous[`${ETAT}/tickets.json`] = JSON.stringify({ tickets: { 'VIL-60': { cle: 'VIL-60', titre: 'Paiement impossible', etat: 'livre', ordre: 1 } } })
   await m.horloge.advance(4000)
   expect(await dessine($)).not.toContain('Le village brûle')
@@ -1135,7 +1106,7 @@ test('un ticket livré entre dans les Chroniques du Chef avec sa PR et son XP, g
   const m = monde(on)
   await $.session.start(DEMARRAGE)
   const ui = await monter($, 140)
-  await ui.press({ key: 'parler-au-chef' })
+  await ui.press({ key: 'zone-lead-1' })
   await ui.press({ key: 'onglet-chroniques' })
   expect(await textes(ui)).toContain('Aucune quête terminée')
   await lancer($, 'equipe-dev:backend', 'Connexion', 'CLE=VIL-1')
@@ -1158,7 +1129,7 @@ test('un ticket livré entre dans les Chroniques du Chef avec sa PR et son XP, g
   await m.horloge.advance(2000)
   const suite = await monter($, 140)
   await suite.press({ key: 'fermer' })
-  await suite.press({ key: 'parler-au-chef' })
+  await suite.press({ key: 'zone-lead-1' })
   await suite.press({ key: 'onglet-chroniques' })
   expect(await textes(suite)).toContain('2 quêtes accomplies · 60 XP')
   await suite.unmount()
@@ -1172,7 +1143,7 @@ test('les Chroniques se lisent par pages, sur toutes les surfaces', async ($, on
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANNEAU, surface })
     const quetes = async () => (await ui.findAll({ type: 'Button' })).map(b => String(b.key)).filter(k => k.startsWith('quete-VIL'))
-    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'parler-au-chef' })
+    await ui.press({ key: surface === 'terminal' ? 'voir-lead' : 'zone-lead-1' })
     await ui.press({ key: 'onglet-chroniques' })
     expect((await ui.findAll({ type: 'Text' })).map(t => t.text).join('\n')).toContain('12 quêtes accomplies · 12 000 XP')
     expect((await quetes()).length).toBe(5)
