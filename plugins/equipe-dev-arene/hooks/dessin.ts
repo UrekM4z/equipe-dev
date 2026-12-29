@@ -174,10 +174,17 @@ function bulleDuChef(lignes: readonly { emoji: string; texte: string }[], k: num
   const croise = voisine && x + w > voisine.x - 6
   const y = (croise ? Math.min(352, voisine.y - 6) : 352) - h
   const pointe = Math.min(Math.max(PLACES.lead.x, x + 16 * k), x + w - 16 * k)
+  const r = Math.min(16 * k, h / 2)
+  const [d, b] = [x + w, y + h]
+  // La pointe fait partie du contour : le verre et son bord la suivent, comme pour les étiquettes.
+  const contour =
+    `d="M${n(x + r)} ${n(y)}H${n(d - r)}Q${n(d)} ${n(y)} ${n(d)} ${n(y + r)}V${n(b - r)}Q${n(d)} ${n(b)} ${n(d - r)} ${n(b)}` +
+    `H${n(pointe + 7 * k)}L${n(pointe)} ${n(b + 9 * k)}L${n(pointe - 7 * k)} ${n(b)}H${n(x + r)}Q${n(x)} ${n(b)} ${n(x)} ${n(b - r)}V${n(y + r)}Q${n(x)} ${n(y)} ${n(x + r)} ${n(y)}Z"`
   return (
-    `<g class="bulle"><path d="M${n(pointe - 7 * k)} ${n(y + h - 1)}L${n(pointe)} ${n(y + h + 9 * k)}L${n(pointe + 7 * k)} ${n(y + h - 1)}Z" fill="#fff7dc"/>` +
-    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(11 * k)}" fill="#fff7dc" stroke="#f59e42" stroke-width="${n(1.6 * k)}"/>` +
-    lignes.map((l, i) => txt(x + 11 * k, y + 5 * k + t * (1.45 * i + 1.08), t, `${l.emoji} ${l.texte}`, 'fill="#3b2506" font-weight="700"')).join('') +
+    `<g class="bulle"><path ${contour} transform="translate(0 ${n(3 * k)})" fill="#000" fill-opacity=".2"/>` +
+    `<clipPath id="v-bulle"><path ${contour}/></clipPath><g clip-path="url(#v-bulle)"><use href="#flou"/><path ${contour} ${VOILE}/><path ${contour} fill="url(#reflet)"/></g>` +
+    `<path ${contour} fill="none" stroke="#fff" stroke-opacity=".34"/>` +
+    lignes.map((l, i) => txt(x + 11 * k, y + 5 * k + t * (1.45 * i + 1.08), t, `${l.emoji} ${l.texte}`, BLANC)).join('') +
     '</g>'
   )
 }
