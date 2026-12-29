@@ -1,6 +1,6 @@
-// La conversation en un seul dessin qui défile. L'app ne fait défiler que le panneau entier ; un `Svg` interactif
+// Le déroulé d'un travail en un seul dessin qui défile. L'app ne fait défiler que le panneau entier ; un `Svg` interactif
 // est affiché dans son propre cadre, sans script, où le CSS peut faire défiler. Le texte y est coupé en lignes ici.
-import type { Message } from '../types'
+import type { Travail } from '../types'
 import { MAX_SVG, xml } from './dessin'
 
 const TAILLE = 12.5
@@ -56,51 +56,62 @@ export function enLignes(texte: string, max: number): string[] {
 const simple = (s: string) =>
   s.replace(/^```.*$/gm, '').replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1').replace(/\*\*|`/g, '').replace(/^#{1,6} +/gm, '').replace(/\n{3,}/g, '\n\n')
 
-const heure = (ms: number) => {
+export const heure = (ms: number) => {
   const d = new Date(ms)
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-/** Dessine un message à partir de y = 0, et dit sa hauteur. */
-function bulle(m: Message, largeur: number): { dessin: string; haut: number } {
-  const moi = m.de === 'moi'
-  const info = m.de === 'info'
-  const max = largeur * 0.88 - MARGE * 2
-  const lignes = enLignes(info ? `⚠ ${m.texte}` : simple(m.texte), max)
-  const pied = `${moi ? 'Toi · ' : ''}${heure(m.heure)}`
-  const l = Math.min(max, Math.max(...lignes.map(mesurer), mesurer(pied))) + MARGE * 2
-  const haut = lignes.length * LIGNE + (info ? 12 : 28)
-  const x = moi ? largeur - l - 1 : 1
-  const fond = moi ? 'fill="#548ce6" fill-opacity=".45" stroke="#8fc2ff" stroke-opacity=".75"' : 'fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".16"'
+/** Une étape faite, celle en cours, ou le compte rendu. */
+export type Bloc = { genre: 'fait' | 'encours' | 'rapport'; texte: string; heure: number }
+
+export const blocsDe = (t: Travail): Bloc[] => [
+  ...t.etapes.map((e, i) => ({ genre: t.fin === undefined && i === t.etapes.length - 1 ? ('encours' as const) : ('fait' as const), ...e })),
+  ...(t.rapport ? [{ genre: 'rapport' as const, texte: t.rapport, heure: t.fin ?? 0 }] : []),
+]
+
+const GOUTTIERE = 58
+/** Dessine un bloc à partir de y = 0, et dit sa hauteur. */
+function dessiner(b: Bloc, largeur: number, couleur: string): { dessin: string; haut: number } {
+  const rapport = b.genre === 'rapport'
+  const x = rapport ? MARGE : GOUTTIERE
+  const lignes = enLignes(rapport ? simple(b.texte).trim() : b.texte, largeur - x - MARGE)
+  const haut = lignes.length * LIGNE + (rapport ? 32 : 5)
   const texte = lignes
-    .map((t, i) => (t ? `<text x="${(x + MARGE).toFixed(1)}" y="${19 + i * LIGNE}" fill="${info ? '#fde68a' : '#eef4ff'}">${xml(t)}</text>` : ''))
+    .map((t, i) => (t ? `<text x="${x}" y="${(rapport ? 34 : 14) + i * LIGNE}" fill="${b.genre === 'fait' ? '#cdd9ee' : '#eef4ff'}"${b.genre === 'encours' ? ' font-weight="600"' : ''}>${xml(t)}</text>` : ''))
     .join('')
+  if (rapport) {
+    return {
+      haut,
+      dessin:
+        `<rect x="1" y="1" width="${largeur - 2}" height="${haut - 2}" rx="11" fill="#fff" fill-opacity=".08" stroke="#fff" stroke-opacity=".16"/>` +
+        `<text class="h" x="${MARGE}" y="16" fill="#b4c3de">Compte rendu · ${heure(b.heure)}</text>${texte}`,
+    }
+  }
   return {
     haut,
-    dessin: info
-      ? texte
-      : `<rect x="${x.toFixed(1)}" y="1" width="${l.toFixed(1)}" height="${haut - 2}" rx="11" ${fond}/>${texte}` +
-        `<text class="h" x="${(x + MARGE).toFixed(1)}" y="${haut - 9}" fill="#b4c3de">${pied}</text>`,
+    dessin:
+      `<text class="h" x="2" y="13.5" fill="#b4c3de">${heure(b.heure)}</text><path d="M46 0V${haut}" stroke="#fff" stroke-opacity=".18"/>` +
+      `<circle cx="46" cy="9.5" r="${b.genre === 'encours' ? 5 : 3.2}" fill="${b.genre === 'encours' ? couleur : '#8fa3c4'}"/>${texte}`,
   }
 }
 
-/** Toute la discussion, ouverte sur le dernier message. Les plus anciens tombent si le dessin devient trop lourd. */
-export function dessinFil(messages: readonly Message[], largeur: number): { source: string; hauteur: number } {
-  const bulles: { dessin: string; haut: number }[] = []
+/** Tout le déroulé, ouvert sur la fin. Les étapes les plus anciennes tombent si le dessin devient trop lourd. */
+export function dessinFil(liste: readonly Bloc[], largeur: number, couleur = '#8fc2ff'): { source: string; hauteur: number } {
+  const blocs: { dessin: string; haut: number }[] = []
   let poids = 1500
-  for (const m of [...messages].reverse()) {
-    const b = bulle(m, largeur)
-    poids += b.dessin.length + 60
+  for (const b of [...liste].reverse()) {
+    const d = dessiner(b, largeur, couleur)
+    poids += d.dessin.length + 60
     if (poids > MAX_SVG) break
-    bulles.unshift(b)
+    blocs.unshift(d)
   }
   let y = 0
-  const corps = bulles.map(b => {
+  const corps = blocs.map(b => {
     const place = `<g transform="translate(0 ${y})">${b.dessin}</g>`
-    y += b.haut + 7
+    y += b.haut
     return place
   })
-  const total = Math.max(1, y - 7)
+  const total = Math.max(1, y)
   // Une colonne à l'envers s'ouvre en bas, sans script.
   const style =
     'body{display:flex!important;flex-direction:column-reverse;overflow-x:hidden!important;overflow-y:auto!important;' +

@@ -1,6 +1,5 @@
 // Tickets et PR à choisir dans le village, sans accès au moteur : tout est testable directement.
-import type { Role, Sources, Ticket, TicketSource, Verification, PullRequest } from '../types'
-import type { Envoi } from './discussion'
+import type { Sources, Ticket, TicketSource, Verification, PullRequest } from '../types'
 import { critiqueGithub, critiqueJira } from './incident'
 
 export const SOURCES_VIDES: Sources = { date: 0, enCours: false, tickets: { etat: '', liste: [] }, prs: { etat: '', liste: [] }, moi: '' }
@@ -136,22 +135,3 @@ export function occupe(cle: string, tickets: readonly Ticket[], actifs: readonly
   }
   return etat ? (raisons[etat] ?? '') : ''
 }
-
-const SEUL: Partial<Record<Role, string>> = { frontend: 'frontend seul', backend: 'backend seul' }
-const propre = (s: string) => s.replace(/\s+/g, ' ').trim()
-
-export function quete(role: Role, cles: readonly string[], consigne: string): Envoi {
-  const precision = [SEUL[role], propre(consigne)].filter(Boolean).join(', ')
-  return { par: 'commande', commande: 'equipe-dev:feature', args: cles.join(' ') + (precision ? ` (consigne : ${precision})` : '') }
-}
-export const relecture = (prs: readonly string[], securite: boolean): Envoi => ({
-  par: 'commande', commande: 'equipe-dev:review', args: prs.join(' ') + (securite ? ' --securite' : ''),
-})
-export const essai = (cible: string): Envoi => ({ par: 'commande', commande: 'equipe-dev:tester', args: cible })
-export const validation = (cle: string): Envoi => ({ par: 'conversation', texte: `[${cle}] Je valide le plan de ${cle}, tu peux le lancer.` })
-
-/** Ce que l'envoi écrira, tel que la confirmation le montre. */
-export const apercu = (e: Envoi) => (e.par === 'commande' ? `/${e.commande} ${e.args}` : e.texte)
-
-export const basculer = (choix: readonly string[] = [], id: string) =>
-  choix.includes(id) ? choix.filter(c => c !== id) : [...choix, id]

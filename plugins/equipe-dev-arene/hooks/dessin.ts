@@ -101,8 +101,9 @@ type Morceau = { s: string; plus: string }
 type Ligne = { texte: Morceau[]; points?: true }
 const BLANC = 'fill="#fff" font-weight="700"'
 
+type Boite = { x: number; y: number; w: number; h: number }
 /** L'étiquette d'un agent, en verre comme dans maquette/etiquette.py. `k` grossit le texte quand le panneau est étroit. */
-function etiquette(l: LigneAgent, images: Record<string, string>, k: number, compact: boolean, xp: number, suivi?: string): string {
+function etiquette(l: LigneAgent, images: Record<string, string>, k: number, compact: boolean, xp: number, suivi?: string): { dessin: string; boite: Boite } {
   const niveau = niveauDe(xp)
   const titre = titreDe(l.role, niveau)
   const { nom, couleur, sprite } = ROLES[l.role]
@@ -146,7 +147,7 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
     : `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#fff" fill-opacity=".16" stroke="${titre.couleur ?? '#fff'}" stroke-opacity="${titre.couleur ? 0.9 : 0.3}"/>` +
       (image ? `<clipPath id="p-${l.role}"><circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r - 0.5)}"/></clipPath><image clip-path="url(#p-${l.role})" x="${n(cx - r * 1.6)}" y="${n(cy - r * 1.65)}" width="${n(r * 3.2)}" height="${n(r * 3.2)}" href="data:image/webp;base64,${image}"/>` : '')
   const haut = y + (h - lignes.length * t * 1.4) / 2
-  return (
+  const dessin =
     `<rect ${cadreDe} transform="translate(0 ${n(3 * k)})" fill="#000" fill-opacity=".2"/>` +
     `<clipPath id="v-${l.role}"><rect ${cadreDe}/></clipPath><g clip-path="url(#v-${l.role})"><use href="#flou"/><rect ${cadreDe} ${VOILE}/><rect ${cadreDe} fill="url(#reflet)"/></g>` +
     `<rect ${cadreDe} fill="none" stroke="#fff" stroke-opacity=".34"/>` + rond +
@@ -160,6 +161,24 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
         )
       })
       .join('')
+  return { dessin, boite: { x, y, w, h } }
+}
+
+/** Ce qui attend l'utilisateur, au-dessus du château. Se pose plus haut si l'étiquette du Forgeron est dans le passage. */
+function bulleDuChef(lignes: readonly { emoji: string; texte: string }[], k: number, voisine: Boite | undefined): string {
+  if (lignes.length === 0) return ''
+  const t = 12 * k
+  const w = Math.max(...lignes.map(l => large(`${l.emoji} ${l.texte}`, t))) + 22 * k
+  const h = lignes.length * t * 1.45 + 10 * k
+  const x = Math.max(8, PLACES.lead.x - w / 2)
+  const croise = voisine && x + w > voisine.x - 6
+  const y = (croise ? Math.min(352, voisine.y - 6) : 352) - h
+  const pointe = Math.min(Math.max(PLACES.lead.x, x + 16 * k), x + w - 16 * k)
+  return (
+    `<g class="bulle"><path d="M${n(pointe - 7 * k)} ${n(y + h - 1)}L${n(pointe)} ${n(y + h + 9 * k)}L${n(pointe + 7 * k)} ${n(y + h - 1)}Z" fill="#fff7dc"/>` +
+    `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${n(11 * k)}" fill="#fff7dc" stroke="#f59e42" stroke-width="${n(1.6 * k)}"/>` +
+    lignes.map((l, i) => txt(x + 11 * k, y + 5 * k + t * (1.45 * i + 1.08), t, `${l.emoji} ${l.texte}`, 'fill="#3b2506" font-weight="700"')).join('') +
+    '</g>'
   )
 }
 
@@ -184,24 +203,27 @@ const STYLE =
   '@keyframes travail{to{transform:translateX(-672px)}}.travail{animation:travail .9s steps(8) infinite}' +
   '@keyframes repos{50%{transform:translateY(-2px)}}.repos{animation:repos 3s ease-in-out infinite}' +
   '@keyframes halo{50%{opacity:.55}}.halo{animation:halo 2.4s ease-in-out infinite}' +
+  '@keyframes bulle{50%{transform:translateY(-3px)}}.bulle{animation:bulle 2.6s ease-in-out infinite}' +
   STYLE_POINTS + POINTS_FIXES +
-  '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo{animation:none}}</style>'
+  '@media (prefers-reduced-motion:reduce){.travail,.repos,.halo,.bulle{animation:none}}</style>'
 
 /** La vie du village. `largeur` est celle du panneau en pixels : étroit, le texte grossit et le détail passe dessous. */
-export function vie(v: Village, images: Record<string, string>, largeur: number, profil: Profil, suivi?: string): string {
+export function vie(v: Village, images: Record<string, string>, largeur: number, profil: Profil, suivi?: string, attend: readonly { emoji: string; texte: string }[] = []): string {
   const compact = estCompact(largeur)
   const k = grossir(largeur)
   const agents = lignesAgents(v)
   const livre = `✅ Livré · ${livres(v)}`
   const wl = large(livre, 12 * k) + 22 * k
   const xl = Math.min(963, 1074 - wl / 2)
+  const etiquettes = agents.map(l => etiquette(l, images, k, compact, profil.agents[l.role].xp, suivi))
+  const bulle = bulleDuChef(attend, k, etiquettes[agents.findIndex(l => l.role === 'frontend')]?.boite)
   const dessiner = (anime: boolean) =>
     cadre(
       `${STYLE}<defs><linearGradient id="reflet" x1="0" y1="0" x2="1" y2="1">${REFLET}</linearGradient>${flou(images, 'id="flou"')}</defs>` +
         agents.map(l => personnage(l, images, anime)).join('') +
         `<rect x="${n(xl - wl / 2)}" y="${n(278 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
         txt(xl, 278 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
-        agents.map(l => etiquette(l, images, k, compact, profil.agents[l.role].xp, suivi)).join(''),
+        etiquettes.map(e => e.dessin).join('') + bulle,
     )
   const svg = dessiner(true)
   return svg.length <= MAX_SVG ? svg : dessiner(false)
@@ -209,7 +231,7 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
 
 /** Zones cliquables, une par personnage (bâtiment et étiquette), rangées en colonnes : de `x` à `x + l`, puis de `y` à `y + h`. */
 const ZONES: { x: number; l: number; zones: { role: Role; y: number; h: number }[] }[] = [
-  { x: 20, l: 240, zones: [{ role: 'lead', y: 365, h: 205 }] },
+  { x: 20, l: 240, zones: [{ role: 'lead', y: 265, h: 305 }] },
   { x: 260, l: 310, zones: [{ role: 'frontend', y: 280, h: 148 }, { role: 'backend', y: 428, h: 240 }] },
   { x: 570, l: 185, zones: [{ role: 'testeur', y: 250, h: 215 }] },
   { x: 755, l: 245, zones: [{ role: 'reviewer', y: 365, h: 195 }] },

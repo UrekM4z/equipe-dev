@@ -65,6 +65,8 @@ export function retirer(v: Village, ids: readonly string[]): Village {
   return { ...v, actifs: Object.fromEntries(Object.entries(v.actifs).filter(([id]) => !ids.includes(id))) }
 }
 
+const questions = (v: unknown) => (Array.isArray(v) ? v.map(texte).filter(q => q.trim()) : [])
+
 /** Lit tickets.json. Un fichier illisible ou d'une autre forme donne `undefined`. */
 export function lireTickets(json: string): Ticket[] | undefined {
   try {
@@ -77,6 +79,7 @@ export function lireTickets(json: string): Ticket[] | undefined {
         etat: texte(t.etat),
         ordre: Number(t.ordre) || 0,
         ...(t.pr ? { pr: Number(t.pr) } : {}),
+        ...(questions(t.questions).length ? { questions: questions(t.questions) } : {}),
         ...(texte(t.branche) ? { branche: texte(t.branche) } : {}),
       }))
       .sort((a, b) => a.ordre - b.ordre)
@@ -139,7 +142,7 @@ export function lignesTickets(v: Village, routes: Record<string, string> = {}): 
       role: role ?? 'lead',
       cle: t.pr ? `${t.cle} #${t.pr}` : t.cle,
       titre: t.titre,
-      ou: routes[t.cle] ? `🛤️ ${routes[t.cle]}` : dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (REPOS[t.etat] ?? t.etat),
+      ou: routes[t.cle] ? `🛤️ ${routes[t.cle]}` : dernier ? `${ROLES[dernier.role].emoji} ${ROLES[dernier.role].lieu}` : (t.questions?.length && (t.etat === 'suspendu' || t.etat === 'a-valider') ? '❓ question posée' : (REPOS[t.etat] ?? t.etat)),
       couleur: role ? ROLES[role].couleur : '#9fb3cf',
       actif: chez.length > 0,
       rang: chez.length > 0 ? 0 : (RANG[t.etat] ?? 9),
