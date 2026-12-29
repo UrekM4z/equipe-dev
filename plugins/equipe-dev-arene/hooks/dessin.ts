@@ -15,12 +15,12 @@ export const TAILLE = 48
 
 type Place = { x: number; y: number; px: number; py: number }
 /**
- * Position du bâtiment, pieds du personnage (`px`, `py`), puis étiquette : dessous (`ex` au milieu, `ey` en haut), dessus (`ex`, `bas`) ou à gauche (`droite`, `bas`).
- * L'étiquette laisse voir les rails : celle du Forgeron est à gauche de la forge, celle de l'Aventurier au-dessus de l'arène.
+ * Position du bâtiment, pieds du personnage (`px`, `py`), puis étiquette : dessous (`ex` au milieu, `ey` en haut), dessus (`ex`, `bas`) ou finie à droite (`droite`, `bas`).
+ * L'étiquette laisse voir les rails : celle du Forgeron est au-dessus de la forge, ce qui laisse sa place à la bulle du Chef, celle de l'Aventurier au-dessus de l'arène.
  */
 export const PLACES: Record<Role, Place & ({ ex: number; ey: number } | { ex: number; bas: number } | { droite: number; bas: number })> = {
   lead: { x: 139, y: 457, px: 153, py: 509, ex: 124, ey: 521 },
-  frontend: { x: 455, y: 370, px: 455, py: 428, droite: 392, bas: 358 },
+  frontend: { x: 455, y: 370, px: 455, py: 428, droite: 535, bas: 284 },
   backend: { x: 494, y: 556, px: 494, py: 586, ex: 494, ey: 598 },
   testeur: { x: 664, y: 405, px: 692, py: 456, ex: 690, bas: 308 },
   reviewer: { x: 822, y: 422, px: 795, py: 479, ex: 850, ey: 490 },
@@ -101,9 +101,8 @@ type Morceau = { s: string; plus: string }
 type Ligne = { texte: Morceau[]; points?: true }
 const BLANC = 'fill="#fff" font-weight="700"'
 
-type Boite = { x: number; y: number; w: number; h: number }
 /** L'étiquette d'un agent, en verre comme dans maquette/etiquette.py. `k` grossit le texte quand le panneau est étroit. */
-function etiquette(l: LigneAgent, images: Record<string, string>, k: number, compact: boolean, xp: number, suivi?: string): { dessin: string; boite: Boite } {
+function etiquette(l: LigneAgent, images: Record<string, string>, k: number, compact: boolean, xp: number, suivi?: string): string {
   const niveau = niveauDe(xp)
   const titre = titreDe(l.role, niveau)
   const { nom, couleur, sprite } = ROLES[l.role]
@@ -147,7 +146,7 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
     : `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="#fff" fill-opacity=".16" stroke="${titre.couleur ?? '#fff'}" stroke-opacity="${titre.couleur ? 0.9 : 0.3}"/>` +
       (image ? `<clipPath id="p-${l.role}"><circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r - 0.5)}"/></clipPath><image clip-path="url(#p-${l.role})" x="${n(cx - r * 1.6)}" y="${n(cy - r * 1.65)}" width="${n(r * 3.2)}" height="${n(r * 3.2)}" href="data:image/webp;base64,${image}"/>` : '')
   const haut = y + (h - lignes.length * t * 1.4) / 2
-  const dessin =
+  return (
     `<rect ${cadreDe} transform="translate(0 ${n(3 * k)})" fill="#000" fill-opacity=".2"/>` +
     `<clipPath id="v-${l.role}"><rect ${cadreDe}/></clipPath><g clip-path="url(#v-${l.role})"><use href="#flou"/><rect ${cadreDe} ${VOILE}/><rect ${cadreDe} fill="url(#reflet)"/></g>` +
     `<rect ${cadreDe} fill="none" stroke="#fff" stroke-opacity=".34"/>` + rond +
@@ -161,18 +160,17 @@ function etiquette(l: LigneAgent, images: Record<string, string>, k: number, com
         )
       })
       .join('')
-  return { dessin, boite: { x, y, w, h } }
+  )
 }
 
-/** Ce qui attend l'utilisateur, au-dessus du château. Se pose plus haut si l'étiquette du Forgeron est dans le passage. */
-function bulleDuChef(lignes: readonly { emoji: string; texte: string }[], k: number, voisine: Boite | undefined): string {
+/** Ce qui attend l'utilisateur, juste au-dessus du château. */
+function bulleDuChef(lignes: readonly { emoji: string; texte: string }[], k: number): string {
   if (lignes.length === 0) return ''
   const t = 12 * k
   const w = Math.max(...lignes.map(l => large(`${l.emoji} ${l.texte}`, t))) + 22 * k
   const h = lignes.length * t * 1.45 + 10 * k
   const x = Math.max(8, PLACES.lead.x - w / 2)
-  const croise = voisine && x + w > voisine.x - 6
-  const y = (croise ? Math.min(352, voisine.y - 6) : 352) - h
+  const y = 364 - h
   const pointe = Math.min(Math.max(PLACES.lead.x, x + 16 * k), x + w - 16 * k)
   const r = Math.min(16 * k, h / 2)
   const [d, b] = [x + w, y + h]
@@ -223,14 +221,15 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
   const wl = large(livre, 12 * k) + 22 * k
   const xl = Math.min(963, 1074 - wl / 2)
   const etiquettes = agents.map(l => etiquette(l, images, k, compact, profil.agents[l.role].xp, suivi))
-  const bulle = bulleDuChef(attend, k, etiquettes[agents.findIndex(l => l.role === 'frontend')]?.boite)
+  // Un peu plus petite que les étiquettes dans un panneau étroit, pour ne pas toucher celle du Forgeron.
+  const bulle = bulleDuChef(attend, Math.min(k, 1.8))
   const dessiner = (anime: boolean) =>
     cadre(
       `${STYLE}<defs><linearGradient id="reflet" x1="0" y1="0" x2="1" y2="1">${REFLET}</linearGradient>${flou(images, 'id="flou"')}</defs>` +
         agents.map(l => personnage(l, images, anime)).join('') +
         `<rect x="${n(xl - wl / 2)}" y="${n(278 - 20 * k)}" width="${n(wl)}" height="${n(20 * k)}" rx="${n(10 * k)}" fill="#064e3b" fill-opacity=".87"/>` +
         txt(xl, 278 - 6 * k, 12 * k, livre, 'fill="#d1fae5" font-weight="700" text-anchor="middle"') +
-        etiquettes.map(e => e.dessin).join('') + bulle,
+        etiquettes.join('') + bulle,
     )
   const svg = dessiner(true)
   return svg.length <= MAX_SVG ? svg : dessiner(false)
@@ -239,7 +238,7 @@ export function vie(v: Village, images: Record<string, string>, largeur: number,
 /** Zones cliquables, une par personnage (bâtiment et étiquette), rangées en colonnes : de `x` à `x + l`, puis de `y` à `y + h`. */
 const ZONES: { x: number; l: number; zones: { role: Role; y: number; h: number }[] }[] = [
   { x: 20, l: 240, zones: [{ role: 'lead', y: 265, h: 305 }] },
-  { x: 260, l: 310, zones: [{ role: 'frontend', y: 280, h: 148 }, { role: 'backend', y: 428, h: 240 }] },
+  { x: 260, l: 310, zones: [{ role: 'frontend', y: 205, h: 223 }, { role: 'backend', y: 428, h: 240 }] },
   { x: 570, l: 185, zones: [{ role: 'testeur', y: 250, h: 215 }] },
   { x: 755, l: 245, zones: [{ role: 'reviewer', y: 365, h: 195 }] },
 ]
